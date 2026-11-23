@@ -14,23 +14,16 @@
  * narrow for it, never wrapped: a row's height is its line count's, the
  * same at any width.
  *
- * Each pane has its own pair of sizes (look.h): in the list the title
- * line is shared_look_ui_font and every other line
- * tasks_look_row_small_font; on a card they are tasks_look_card_title_font
- * and tasks_look_card_small_font, larger, since a card is read on its own
- * rather than down a column.
+ * The title line is tasks_look_row_title_font and every other line
+ * tasks_look_row_small_font (look.h), in the list and on the cards alike:
+ * a step above the controls' shared_look_ui_font, since a task is read,
+ * not just scanned.
  *
  * Emphasis is applied exactly as the description says: bold, italic,
  * strike-through, the small size, and ALPHA for dimming — applied to
  * whatever the base text colour is, so dimmed text stays readable on a
  * selected row.
  */
-
-/* The pane a row is drawn in, which picks its type sizes. */
-typedef enum {
-    tasks_row_pane_list,    /* a row of the task list    */
-    tasks_row_pane_card,    /* a card on the Kanban board */
-} tasks_row_pane_t;
 
 /*
  * tasks_row_text — the attributed string for one row.
@@ -40,13 +33,12 @@ typedef enum {
  *   emphasized — YES when the row is selected in the key window, so the
  *                text is drawn in the selected-text colour; NO uses
  *                labelColor
- *   pane       — the pane the row is drawn in, for its type sizes
  *
  * Output:
  *   new attributed string: one paragraph per line of the description,
  *   each truncating at its tail.
  */
-NSAttributedString *tasks_row_text(const task_row_t *row, BOOL emphasized, tasks_row_pane_t pane);
+NSAttributedString *tasks_row_text(const task_row_t *row, BOOL emphasized);
 
 /*
  * tasks_row_text_height — the height a tasks_row_text string needs, rounded

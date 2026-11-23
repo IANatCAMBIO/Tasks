@@ -19,7 +19,7 @@ row_font(CGFloat size, BOOL bold, BOOL italic)
 {
     /* Each face made once: a row's string is built on every refresh, and
      * the italic face goes through a font descriptor.  Keyed by size and
-     * the two traits; the sizes in use are each pane's title and small one. */
+     * the two traits; the sizes in use are the title's and the small one. */
     static NSMutableDictionary<NSNumber *, NSFont *> *faces;
     NSNumber *which = @(size * 4 + (bold ? 2 : 0) + (italic ? 1 : 0));
     if (faces == nil) faces = [NSMutableDictionary dictionary];
@@ -62,18 +62,15 @@ paragraph_style(void)
  * Inputs/output are documented in row_text.h.
  */
 NSAttributedString *
-tasks_row_text(const task_row_t *row, BOOL emphasized, tasks_row_pane_t pane)
+tasks_row_text(const task_row_t *row, BOOL emphasized)
 {
     NSColor *base = emphasized ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor;
     NSParagraphStyle *para = paragraph_style();
     NSMutableAttributedString *text = [[NSMutableAttributedString alloc] init];
-    BOOL    card       = pane == tasks_row_pane_card;
-    CGFloat title_size = card ? tasks_look_card_title_font : shared_look_ui_font;
-    CGFloat small_size = card ? tasks_look_card_small_font : tasks_look_row_small_font;
 
     for (size_t i = 0; i < row->line_count; i++) {
         const task_row_line_t *line = &row->lines[i];
-        CGFloat size = line->small ? small_size : title_size;
+        CGFloat size = line->small ? tasks_look_row_small_font : tasks_look_row_title_font;
         NSFont *font = row_font(size, line->bold, line->italic);
 
         /* A character appended to the plain string takes the attributes of

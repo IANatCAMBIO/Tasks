@@ -448,7 +448,7 @@ estimated_text_height(size_t line_count)
 
     dispatch_once(&once, ^{
         NSLayoutManager *layout = [[NSLayoutManager alloc] init];
-        title_h = [layout defaultLineHeightForFont:[NSFont systemFontOfSize:shared_look_ui_font]];
+        title_h = [layout defaultLineHeightForFont:[NSFont systemFontOfSize:tasks_look_row_title_font]];
         small_h = [layout defaultLineHeightForFont:
                       [NSFont systemFontOfSize:tasks_look_row_small_font]] +
                   tasks_look_row_line_gap;
@@ -967,7 +967,7 @@ fill_cell:(NSTableCellView *)cell column:(NSInteger)column row:(NSInteger)row
         break;
     case col_task: {
         TasksRowTextCell *text_cell = (TasksRowTextCell *)cell;
-        text_cell.text        = tasks_row_text(task, emphasized, tasks_row_pane_list);
+        text_cell.text        = tasks_row_text(task, emphasized);
         text_cell.text_height = tasks_row_text_height(text_cell.text);
         _heights[_order[row]] = text_cell.text_height;
         break;
@@ -1009,8 +1009,7 @@ cell_emphasis_changed:(NSTableCellView *)cell
     if (column == col_task) {
         /* Emphasis changes the colour only, never the height. */
         ((TasksRowTextCell *)cell).text = tasks_row_text(
-            [self row_at:row], cell.backgroundStyle == NSBackgroundStyleEmphasized,
-            tasks_row_pane_list);
+            [self row_at:row], cell.backgroundStyle == NSBackgroundStyleEmphasized);
     } else {
         [self fill_cell:cell column:column row:row];
     }

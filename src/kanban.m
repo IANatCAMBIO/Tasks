@@ -130,7 +130,7 @@ static const CGFloat drag_threshold    = 4.0;   /* a press on the grip becomes a
 static NSAttributedString *
 card_text(const task_row_t *row)
 {
-    NSAttributedString *text = tasks_row_text(row, NO, tasks_row_pane_card);
+    NSAttributedString *text = tasks_row_text(row, NO);
     if (row->scheduled_start == 0 || text.length == 0) return text;
 
     NSMutableDictionary<NSAttributedStringKey, id> *attrs =
