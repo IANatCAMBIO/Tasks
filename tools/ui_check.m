@@ -577,7 +577,7 @@ check_row_text(TaskApp *app)
     __block int colors = 0, fixed = 0, dimmed = 0;
 
     for (size_t i = 0; i < content->rows->count; i++) {
-        NSAttributedString *text = tasks_row_text(content->rows->rows[i], NO);
+        NSAttributedString *text = tasks_row_text(content->rows->rows[i], NO, tasks_row_pane_list);
         [text enumerateAttribute:NSForegroundColorAttributeName
                          inRange:NSMakeRange(0, text.length)
                          options:0

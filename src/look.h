@@ -51,9 +51,11 @@ static const CGFloat tasks_look_float_pad        = 2.0;    /* plate edge to butt
 
 /* ── Task rows (the list and the cards share row_text.h) ────────────── */
 
-static const CGFloat tasks_look_row_small_font   = 9.0;    /* every line but the
-                                                             * title (which is
+static const CGFloat tasks_look_row_small_font   = 9.0;    /* list: every line but
+                                                             * the title (which is
                                                              * shared_look_ui_font) */
+static const CGFloat tasks_look_card_title_font  = 12.0;   /* card: the title line */
+static const CGFloat tasks_look_card_small_font  = 11.0;   /* card: every other line */
 static const CGFloat tasks_look_row_line_gap     = 1.0;    /* between lines       */
 static const CGFloat tasks_look_row_pad_v        = 8.0;    /* above and below the
                                                              * text in a list row */
