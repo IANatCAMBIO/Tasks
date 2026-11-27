@@ -432,13 +432,13 @@ test_session(void)
     int64_t oct23 = task_due_from_ymd(2026, 10, 23);
     int64_t nine  = task_day_at_minute(oct23, 9 * 60 + 30);
     gchar  *when  = task_schedule_format(nine, 90);
-    check(strcmp(when, "1.5 hr @ 10/23/26 9:30AM") == 0, "schedule text: length, then the start");
+    check(strcmp(when, "1.5 hr @ 9:30AM, 10/23/26") == 0, "schedule text: length, then the start as time, date");
     g_free(when);
     when = task_schedule_format(task_day_at_minute(oct23, 0), 45);
-    check(strcmp(when, "45 min @ 10/23/26 12:00AM") == 0, "schedule text: midnight is 12 AM");
+    check(strcmp(when, "45 min @ 12:00AM, 10/23/26") == 0, "schedule text: midnight is 12 AM");
     g_free(when);
     when = task_schedule_format(task_day_at_minute(oct23, 12 * 60 + 5), 60);
-    check(strcmp(when, "1 hr @ 10/23/26 12:05PM") == 0, "schedule text: noon is 12 PM");
+    check(strcmp(when, "1 hr @ 12:05PM, 10/23/26") == 0, "schedule text: noon is 12 PM");
     g_free(when);
     when = task_schedule_format(0, 60);
     check(strcmp(when, "") == 0, "schedule text: not scheduled is empty");

@@ -256,30 +256,38 @@ task_duration_format(gint minutes)
 }
 
 /*
- * when_text — a local moment as "10/23/26", `join`, "9:30", `gap`, "AM".
+ * when_text — a local moment as its date "10/23/26" and its clock "9:30",
+ * `gap`, "AM", the two `join`ed in either order.
  *
  * Inputs:
- *   dt   — the moment, local time
- *   join — between the date and the time
- *   gap  — between the time and AM / PM
+ *   dt         — the moment, local time
+ *   join       — between the date and the time
+ *   gap        — between the time and AM / PM
+ *   time_first — TRUE for clock then date, FALSE for date then clock
  *
  * Output:
  *   new string (g_free).
  */
 static gchar *
-when_text(GDateTime *dt, const char *join, const char *gap)
+when_text(GDateTime *dt, const char *join, const char *gap, gboolean time_first)
 {
-    gint hour = g_date_time_get_hour(dt);
+    gint   hour  = g_date_time_get_hour(dt);
+    gchar *date  = g_strdup_printf("%d/%d/%02d",
+                                   g_date_time_get_month(dt), g_date_time_get_day_of_month(dt),
+                                   g_date_time_get_year(dt) % 100);
+    gchar *clock = g_strdup_printf("%d:%02d%s%s",
+                                   hour % 12 == 0 ? 12 : hour % 12, g_date_time_get_minute(dt),
+                                   gap, hour < 12 ? "AM" : "PM");
+    gchar *out   = time_first ? g_strdup_printf("%s%s%s", clock, join, date)
+                              : g_strdup_printf("%s%s%s", date, join, clock);
 
-    return g_strdup_printf("%d/%d/%02d%s%d:%02d%s%s",
-                           g_date_time_get_month(dt), g_date_time_get_day_of_month(dt),
-                           g_date_time_get_year(dt) % 100, join,
-                           hour % 12 == 0 ? 12 : hour % 12, g_date_time_get_minute(dt),
-                           gap, hour < 12 ? "AM" : "PM");
+    g_free(clock);
+    g_free(date);
+    return out;
 }
 
 /*
- * task_schedule_format — "1.5 hr @ 10/23/26 9:30AM".
+ * task_schedule_format — "1.5 hr @ 9:30AM, 10/23/26".
  * Inputs/output are documented in task_dates.h.
  */
 gchar *
@@ -289,7 +297,7 @@ task_schedule_format(gint64 start, gint duration)
     if (dt == NULL) return g_strdup("");
 
     gchar *length = task_duration_format(duration);
-    gchar *when   = when_text(dt, " ", "");
+    gchar *when   = when_text(dt, ", ", "", TRUE);
     gchar *out    = g_strdup_printf("%s @ %s", length, when);
     g_free(when);
     g_free(length);
@@ -307,7 +315,7 @@ task_schedule_when(gint64 start)
     GDateTime *dt = start != 0 ? task_local_dt(start) : NULL;
     if (dt == NULL) return g_strdup("");
 
-    gchar *out = when_text(dt, " at ", " ");
+    gchar *out = when_text(dt, " at ", " ", FALSE);
     g_date_time_unref(dt);
     return out;
 }

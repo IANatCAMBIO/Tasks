@@ -132,7 +132,7 @@ test_title_line(TaskApp *app, const char *tag)
     task_db_task_set_scheduled(app->db, id, start, 90);
     row = describe(app, id);
     check(row->scheduled_start == start &&
-          strcmp(row->scheduled_text, "1.5 hr @ 10/23/26 9:30AM") == 0,
+          strcmp(row->scheduled_text, "1.5 hr @ 9:30AM, 10/23/26") == 0,
           "title: the Schedule column's text and sort key");
     task_row_free(row);
     task_config_set_bool(TASK_CFG_BOLD_TITLES, FALSE);

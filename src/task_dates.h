@@ -160,8 +160,8 @@ gint task_minutes_of_day(gint64 ts);
 gchar *task_duration_format(gint minutes);
 
 /*
- * task_schedule_format — a planner session for display, "1.5 hr @ 10/23/26
- * 9:30AM": its length, then its local start.
+ * task_schedule_format — a planner session for display, "1.5 hr @ 9:30AM,
+ * 10/23/26": its length, then its local start as time, date.
  *
  * Inputs:
  *   start    — unix seconds of the start; 0 means not scheduled
