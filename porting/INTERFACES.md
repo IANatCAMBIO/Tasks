@@ -596,9 +596,15 @@ that say Compact "leaves the sidebar alone" are wrong.
 
 Entering Compact (`TASK_CFG_COMPACT` → 1):
 1. Save the current window size as `compact_pre_w` / `compact_pre_h`.
-2. Hide the toolbar and hide the sidebar.
-3. Show the floating controls: New Task and Delete Task as a two-button
-   plate, `tasks_look_float_margin` from the bottom-right of the task pane.
+2. Hide the toolbar; show the sidebar only if `compact_sidebar` (default 0)
+   says so — Compact remembers its own sidebar choice, as it remembers its
+   own window size, and Hide / Show Sidebar writes that key while Compact.
+3. Show the floating controls: Show / Hide Sidebar, New Task and Delete
+   Task as a three-button plate, `tasks_look_float_margin` from the
+   bottom-right of the task pane.
+3a. Show the list columns Compact remembers (`compact_col_*_visible`, by
+   default ✓, Task, Tags and Due Date); the header menu writes those keys
+   while Compact.  Leaving Compact shows the full mode's `col_*_visible`.
 4. Clear an active search (the field that would clear it is now hidden),
    through the same path as the user clearing it.
 5. Resize the window to `compact_w` × `compact_h` (default 600 × 500).

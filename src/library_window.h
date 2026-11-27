@@ -27,10 +27,11 @@
  *   └─────────────────────────────────────────────────────────────────┘
  *
  * In COMPACT mode (View > Compact Controls) the window shrinks to a
- * remembered small size, the toolbar, the sidebar and the Favorites bar
- * are hidden, and New
- * and Delete float as a two-button plate at the bottom-right of the task
- * pane.  porting/INTERFACES.md §11 is the specification.
+ * remembered small size, the toolbar and the Favorites bar are hidden, the
+ * sidebar follows its own Compact setting (hidden by default), and Show
+ * Sidebar, New and Delete float as a three-button plate at the
+ * bottom-right of the task pane.  porting/INTERFACES.md §11 is the
+ * specification.
  *
  * THE WINDOW OWNS THE SHARED STATE.  Which tag or view is selected, the
  * search and the Kanban flag all live here, each with ONE writer; panes

@@ -32,6 +32,7 @@ static const struct {
     { TASK_CFG_KANBAN_VIEW,         kind_bool, "0"   },
     { TASK_CFG_COMPACT,             kind_bool, "0"   },
     { TASK_CFG_SIDEBAR_VISIBLE,     kind_bool, "1"   },
+    { TASK_CFG_COMPACT_SIDEBAR,     kind_bool, "0"   },
     { TASK_CFG_SIDEBAR_WIDTH,       kind_int,  NULL  },
     { TASK_CFG_WIN_X,               kind_int,  NULL  },
     { TASK_CFG_WIN_Y,               kind_int,  NULL  },
@@ -48,6 +49,13 @@ static const struct {
     { TASK_CFG_COL_SCHEDULE,        kind_bool, "1"   },
     { TASK_CFG_COL_COMPLETED,       kind_bool, "1"   },
     { TASK_CFG_COL_CREATED,         kind_bool, "1"   },
+    { TASK_CFG_COMPACT_COL_DONE,    kind_bool, "1"   },
+    { TASK_CFG_COMPACT_COL_TAGS,    kind_bool, "1"   },
+    { TASK_CFG_COMPACT_COL_STATUS,  kind_bool, "0"   },
+    { TASK_CFG_COMPACT_COL_DUE,     kind_bool, "1"   },
+    { TASK_CFG_COMPACT_COL_SCHEDULE, kind_bool, "0"  },
+    { TASK_CFG_COMPACT_COL_COMPLETED, kind_bool, "0" },
+    { TASK_CFG_COMPACT_COL_CREATED, kind_bool, "0"   },
 };
 #define REGISTRY_COUNT (sizeof(registry) / sizeof(registry[0]))
 

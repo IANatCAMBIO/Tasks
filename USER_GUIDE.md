@@ -80,6 +80,16 @@ pane, **Hide / Show Sidebar** (⌃⌘S) and **Hide / Show Favorites Bar** give
 the task pane the window, and **Kanban View / List View** (⇧⌘K) switches
 between the two. Recurring tasks roll forward while the app runs.
 
+View → **Compact Controls** shrinks the window to its own remembered size
+and hides the toolbar and the Favorites bar; New Task, Delete and a
+sidebar button float at the bottom-right of the task pane instead. The
+sidebar starts hidden in Compact Controls and its button (or ⌃⌘S) brings
+it back; each mode remembers its own choice. The list's columns are
+remembered per mode as well: Compact Controls starts with ✓, Task, Tags
+and Due Date only, and the header's right-click menu changes the set for
+the mode you are in. **Full Controls** returns to the full window with
+the sidebar and the Favorites bar shown.
+
 View → **Hide Subtasks** takes the rows a subtask gets of its own — the
 `↳` rows in a tag, in All Favorites and in the 3-Day Forecast, which All
 Tasks never shows — out of the list and off the board, so each family

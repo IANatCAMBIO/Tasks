@@ -373,10 +373,10 @@ place_window
 }
 
 /*
- * build_float_bar: — Compact mode's floating controls: New Task and Delete
- * Task on a plate, tasks_look_float_margin in from the bottom-right corner
- * of the task pane and above both of its presentations.  Hidden until
- * apply_compact_layout_at:animated: shows it.
+ * build_float_bar: — Compact mode's floating controls: Show / Hide
+ * Sidebar, New Task and Delete Task on a plate, tasks_look_float_margin in
+ * from the bottom-right corner of the task pane and above both of its
+ * presentations.  Hidden until apply_compact_layout_at:animated: shows it.
  *
  * Inputs:
  *   pane — the task pane's container, the list and the board already in it
@@ -384,7 +384,8 @@ place_window
 - (void)
 build_float_bar:(NSView *)pane
 {
-    self.float_buttons = @[ shared_command_button(@"new-task"),
+    self.float_buttons = @[ shared_command_button(@"toggle-sidebar"),
+                            shared_command_button(@"new-task"),
                             shared_command_button(@"delete-task") ];
 
     NSStackView *buttons = [NSStackView stackViewWithViews:self.float_buttons];
@@ -1338,6 +1339,21 @@ slide:(NSView *)view size:(NSLayoutConstraint *)size to:(CGFloat)extent show:(BO
 }
 
 /*
+ * sidebar_key — the setting that says whether the tag sidebar shows in the
+ * mode in force: each mode remembers its own answer, as each remembers its
+ * own window size.
+ *
+ * Output:
+ *   the config key.
+ */
+static const char *
+sidebar_key(void)
+{
+    return task_config_get_bool(TASK_CFG_COMPACT) ? TASK_CFG_COMPACT_SIDEBAR
+                                                  : TASK_CFG_SIDEBAR_VISIBLE;
+}
+
+/*
  * show_sidebar:animated: — show or hide the tag sidebar: its split item
  * collapses (the split view controller slides it and remembers its width).
  *
@@ -1411,16 +1427,17 @@ show_favorites_bar:(BOOL)show animated:(BOOL)animated
 }
 
 /*
- * toggle_sidebar — slide the tag sidebar in or out and remember the choice.
- * The window's least width follows; a window too narrow for the sidebar
- * and the pane together widens, keeping its left edge.
+ * toggle_sidebar — slide the tag sidebar in or out and remember the choice
+ * for the mode in force (sidebar_key).  The window's least width follows;
+ * a window too narrow for the sidebar and the pane together widens,
+ * keeping its left edge.
  */
 - (void)
 toggle_sidebar
 {
     BOOL show = self.sidebar_item.collapsed;
 
-    task_config_set_bool(TASK_CFG_SIDEBAR_VISIBLE, show);
+    task_config_set_bool(sidebar_key(), show);
     NSSize least = [self content_min_size];
     self.window.contentMinSize = least;
     NSRect content = [self.window contentRectForFrameRect:self.window.frame];
@@ -1446,8 +1463,8 @@ toggle_favorites_bar
 
 /*
  * content_min_size — the least content size of the mode in force: the task
- * pane alone in Compact; in full mode the pane plus the sidebar and the
- * day planner, each while it is shown.
+ * pane plus the sidebar while it is shown in that mode, and in full mode
+ * the day planner too while it is shown.
  *
  * Output:
  *   the size, for the window's contentMinSize.
@@ -1455,17 +1472,16 @@ toggle_favorites_bar
 - (NSSize)
 content_min_size
 {
-    if (task_config_get_bool(TASK_CFG_COMPACT)) {
-        return NSMakeSize(tasks_look_pane_min_w, tasks_look_compact_min_h);
-    }
-    CGFloat width = tasks_look_pane_min_w;
-    if (task_config_get_bool(TASK_CFG_SIDEBAR_VISIBLE)) {
+    BOOL    compact = task_config_get_bool(TASK_CFG_COMPACT);
+    CGFloat width   = tasks_look_pane_min_w;
+
+    if (task_config_get_bool(sidebar_key())) {
         width += [self sidebar_extent] + self.split.splitView.dividerThickness;
     }
-    if (task_config_get_bool(TASK_CFG_DAY_PLANNER_VISIBLE)) {
+    if (!compact && task_config_get_bool(TASK_CFG_DAY_PLANNER_VISIBLE)) {
         width += self.split.splitView.dividerThickness + shared_look_day_planner_min_w;
     }
-    return NSMakeSize(width, tasks_look_window_min_h);
+    return NSMakeSize(width, compact ? tasks_look_compact_min_h : tasks_look_window_min_h);
 }
 
 /*
@@ -1493,13 +1509,15 @@ toggle_day_planner
  * apply_compact_layout_at:animated: — THE applier of Compact mode: make
  * the window match the compact_layout setting, at a given content size.
  * Everything that differs between the two modes is set here and nowhere
- * else — the toolbar, the floating controls, the sidebar, the minimum
- * size, the search (which Compact mode ends, because the field that would
- * show and clear it is hidden) and the window's size.
+ * else — the toolbar, the floating controls, the sidebar, the list's
+ * columns (each mode remembers its own), the minimum size, the search
+ * (which Compact mode ends, because the field that would show and clear
+ * it is hidden) and the window's size.
  *
- * In full mode the sidebar and the Favorites bar follow their settings; in
- * Compact mode both are always hidden.  The resize keeps the window's top-left corner
- * where it is, so the title bar does not move under the pointer.
+ * The sidebar follows the mode's own setting (sidebar_key); the Favorites
+ * bar follows its setting in full mode and is always hidden in Compact.
+ * The resize keeps the window's top-left corner where it is, so the title
+ * bar does not move under the pointer.
  *
  * Inputs:
  *   content  — the content size to give the window (it is held to the
@@ -1511,7 +1529,7 @@ toggle_day_planner
 apply_compact_layout_at:(NSSize)content animated:(BOOL)animated
 {
     BOOL   compact  = task_config_get_bool(TASK_CFG_COMPACT);
-    BOOL   no_side  = compact || !task_config_get_bool(TASK_CFG_SIDEBAR_VISIBLE);
+    BOOL   no_side  = !task_config_get_bool(sidebar_key());
     BOOL   no_bar   = compact || !task_config_get_bool(TASK_CFG_FAVORITES_BAR_VISIBLE);
     NSSize least    = [self content_min_size];
     NSRect old      = self.window.frame;
@@ -1519,6 +1537,7 @@ apply_compact_layout_at:(NSSize)content animated:(BOOL)animated
     self.window.toolbar.visible = !compact;
     self.window.contentMinSize  = least;
     self.float_bar.hidden       = !compact;
+    [self.task_list show_mode_columns];
     if (compact && self.search != NULL) [self clear_search];
 
     /* The frame is worked out AFTER the toolbar has come or gone, because

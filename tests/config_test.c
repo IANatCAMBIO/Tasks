@@ -329,8 +329,12 @@ test_config(const char *scratch)
     check(stat(ini, &sb) != 0, "config: nothing is written until a value changes");
     check(task_config_get_bool(TASK_CFG_SHOW_COMPLETED), "config: show_completed defaults on");
     check(!task_config_get_bool(TASK_CFG_COMPACT), "config: compact_layout defaults off");
+    check(task_config_get_bool(TASK_CFG_SIDEBAR_VISIBLE) && !task_config_get_bool(TASK_CFG_COMPACT_SIDEBAR),
+          "config: the sidebar defaults shown in full mode and hidden in Compact");
     check(task_config_get_bool(TASK_CFG_KANBAN_SHADOW), "config: kanban_shadow defaults on");
     check(!task_config_get_bool(TASK_CFG_COL_STATUS), "config: the Status column defaults hidden");
+    check(task_config_get_bool(TASK_CFG_COL_SCHEDULE) && !task_config_get_bool(TASK_CFG_COMPACT_COL_SCHEDULE),
+          "config: the Scheduled column defaults shown in full mode and hidden in Compact");
     check(task_config_get_bool(TASK_CFG_SIDEBAR_COUNTS),
           "config: the sidebar's tag counts default on");
     check(task_config_get_int(TASK_CFG_WIN_W) == 980 &&

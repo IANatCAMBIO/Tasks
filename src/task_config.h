@@ -64,7 +64,8 @@
                                                             * the subtask itself as always */
 #define TASK_CFG_KANBAN_VIEW         "kanban_view"           /* bool, 0 */
 #define TASK_CFG_COMPACT             "compact_layout"        /* bool, 0 */
-#define TASK_CFG_SIDEBAR_VISIBLE     "sidebar_visible"       /* bool, 1: the tag sidebar */
+#define TASK_CFG_SIDEBAR_VISIBLE     "sidebar_visible"       /* bool, 1: the tag sidebar, full mode */
+#define TASK_CFG_COMPACT_SIDEBAR     "compact_sidebar"       /* bool, 0: the tag sidebar, Compact mode */
 #define TASK_CFG_FAVORITES_BAR_VISIBLE "favorites_bar_visible" /* bool, 1 */
 #define TASK_CFG_SIDEBAR_WIDTH       "sidebar_width"         /* int points; none = shared_look.h's
                                                             * shared_look_sidebar_w */
@@ -81,7 +82,9 @@
 #define TASK_CFG_DAY_PLANNER_W       "day_planner_w"         /* int points; none = shared_look.h's
                                                             * shared_look_day_planner_w */
 
-/* Task-list column visibility (the header menu) */
+/* Task-list column visibility (the header menu), one set per mode: the
+ * full window's, and Compact mode's, which starts with fewer columns for
+ * its narrower window. */
 #define TASK_CFG_COL_DONE            "col_done_visible"      /* bool, 1 */
 #define TASK_CFG_COL_TAGS            "col_tags_visible"      /* bool, 1 */
 #define TASK_CFG_COL_STATUS          "col_status_visible"    /* bool, 0 */
@@ -89,6 +92,13 @@
 #define TASK_CFG_COL_SCHEDULE        "col_schedule_visible"  /* bool, 1 */
 #define TASK_CFG_COL_COMPLETED       "col_completed_visible" /* bool, 1 */
 #define TASK_CFG_COL_CREATED         "col_created_visible"   /* bool, 1 */
+#define TASK_CFG_COMPACT_COL_DONE      "compact_col_done_visible"      /* bool, 1 */
+#define TASK_CFG_COMPACT_COL_TAGS      "compact_col_tags_visible"      /* bool, 1 */
+#define TASK_CFG_COMPACT_COL_STATUS    "compact_col_status_visible"    /* bool, 0 */
+#define TASK_CFG_COMPACT_COL_DUE       "compact_col_due_visible"       /* bool, 1 */
+#define TASK_CFG_COMPACT_COL_SCHEDULE  "compact_col_schedule_visible"  /* bool, 0 */
+#define TASK_CFG_COMPACT_COL_COMPLETED "compact_col_completed_visible" /* bool, 0 */
+#define TASK_CFG_COMPACT_COL_CREATED   "compact_col_created_visible"   /* bool, 0 */
 
 /* Notifications (see task_notify.h for the full description) */
 #define TASK_CFG_NOTIF_MODE          "notifications_mode"      /* "tasks" or "native"; default "tasks" */

@@ -34,6 +34,14 @@ extern NSPasteboardType const tasks_row_drag_type;
 - (instancetype)initWithFrame:(NSRect)frame NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
 
+/*
+ * show_mode_columns — make the columns match the settings of the mode now
+ * in force (full or Compact, each with its own set) and refit them.  The
+ * window calls it as the mode changes; the header menu's toggles go
+ * through it too.
+ */
+- (void)show_mode_columns;
+
 @end
 
 /*

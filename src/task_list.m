@@ -55,8 +55,10 @@ enum { col_done = 0, col_task, col_tags, col_status, col_due, col_schedule, col_
  *   ident       — column identifier, and its cells' reuse identifier
  *   title       — header title
  *   sort        — the task_sort_column_t a header click sorts by, or NO_SORT
- *   visible_key — the setting holding its visibility, or NULL for a column
- *                 the user does not toggle
+ *   visible_key — the setting holding its visibility in full mode, or NULL
+ *                 for a column the user does not toggle
+ *   compact_key — the same for Compact mode (each mode remembers its own
+ *                 columns); NULL with visible_key
  *   command     — the command that toggles it, or nil
  */
 typedef struct {
@@ -64,26 +66,43 @@ typedef struct {
     NSString * __unsafe_unretained title;
     int          sort;
     const char  *visible_key;
+    const char  *compact_key;
     NSString * __unsafe_unretained command;
 } column_spec_t;
 
 static const column_spec_t column_specs[col_count] = {
     [col_done]      = { @"done",      @"✓",         task_sort_done,
-                        TASK_CFG_COL_DONE,      @"column-done" },
-    [col_task]      = { @"task",      @"Task",      task_sort_title,     NULL, nil },
+                        TASK_CFG_COL_DONE,      TASK_CFG_COMPACT_COL_DONE,      @"column-done" },
+    [col_task]      = { @"task",      @"Task",      task_sort_title,     NULL, NULL, nil },
     [col_tags]      = { @"tags",      @"Tags",      task_sort_tags,
-                        TASK_CFG_COL_TAGS,      @"column-tags" },
+                        TASK_CFG_COL_TAGS,      TASK_CFG_COMPACT_COL_TAGS,      @"column-tags" },
     [col_status]    = { @"status",    @"Status",    task_sort_status,
-                        TASK_CFG_COL_STATUS,    @"column-status" },
+                        TASK_CFG_COL_STATUS,    TASK_CFG_COMPACT_COL_STATUS,    @"column-status" },
     [col_due]       = { @"due",       @"Due Date",  task_sort_due,
-                        TASK_CFG_COL_DUE,       @"column-due" },
+                        TASK_CFG_COL_DUE,       TASK_CFG_COMPACT_COL_DUE,       @"column-due" },
     [col_schedule]  = { @"schedule",  @"Scheduled", task_sort_schedule,
-                        TASK_CFG_COL_SCHEDULE,  @"column-schedule" },
+                        TASK_CFG_COL_SCHEDULE,  TASK_CFG_COMPACT_COL_SCHEDULE,  @"column-schedule" },
     [col_completed] = { @"completed", @"Completed", task_sort_completed,
-                        TASK_CFG_COL_COMPLETED, @"column-completed" },
+                        TASK_CFG_COL_COMPLETED, TASK_CFG_COMPACT_COL_COMPLETED, @"column-completed" },
     [col_created]   = { @"created",   @"Created",   task_sort_created,
-                        TASK_CFG_COL_CREATED,   @"column-created" },
+                        TASK_CFG_COL_CREATED,   TASK_CFG_COMPACT_COL_CREATED,   @"column-created" },
 };
+
+/*
+ * visible_key — the setting that holds a column's visibility in the mode in
+ * force.
+ *
+ * Inputs:
+ *   spec — the column
+ *
+ * Output:
+ *   the config key, or NULL for a column the user does not toggle.
+ */
+static const char *
+visible_key(const column_spec_t *spec)
+{
+    return task_config_get_bool(TASK_CFG_COMPACT) ? spec->compact_key : spec->visible_key;
+}
 
 /* What a manual-sort drag carries: one pasteboard item per dragged row,
  * holding its task id.  Private to the app, so nothing else accepts it. */
@@ -857,17 +876,17 @@ shut_down
 /* ── Settings the list draws by ──────────────────────────────────────── */
 
 /*
- * apply_settings — make the columns match the settings: which are visible.
- * Whether rows may be dragged is decided per drag (pasteboardWriterForRow:),
- * not by any column.
+ * apply_settings — make the columns match the mode in force's settings:
+ * which are visible.  Whether rows may be dragged is decided per drag
+ * (pasteboardWriterForRow:), not by any column.
  */
 - (void)
 apply_settings
 {
     for (int i = 0; i < col_count; i++) {
-        const column_spec_t *spec   = &column_specs[i];
-        NSTableColumn       *column = self.table.tableColumns[(NSUInteger)i];
-        BOOL hidden = spec->visible_key != NULL && !task_config_get_bool(spec->visible_key);
+        const char    *key    = visible_key(&column_specs[i]);
+        NSTableColumn *column = self.table.tableColumns[(NSUInteger)i];
+        BOOL           hidden = key != NULL && !task_config_get_bool(key);
 
         if (column.hidden != hidden) {
             column.hidden    = hidden;
@@ -1453,7 +1472,8 @@ dropOperation:(NSTableViewDropOperation)operation
 }
 
 /*
- * toggle_column: — show or hide a column and remember the choice.
+ * toggle_column: — show or hide a column and remember the choice for the
+ * mode in force.
  *
  * Inputs:
  *   spec — the column
@@ -1461,7 +1481,19 @@ dropOperation:(NSTableViewDropOperation)operation
 - (void)
 toggle_column:(const column_spec_t *)spec
 {
-    task_config_set_bool(spec->visible_key, !task_config_get_bool(spec->visible_key));
+    const char *key = visible_key(spec);
+
+    task_config_set_bool(key, !task_config_get_bool(key));
+    [self show_mode_columns];
+}
+
+/*
+ * show_mode_columns — show the columns the mode in force remembers.
+ * Documented in task_list.h.
+ */
+- (void)
+show_mode_columns
+{
     [self apply_settings];
     [self fit_columns_if_pending];
 }
@@ -1498,7 +1530,7 @@ static BOOL
 validate_column(id target, id item, SharedCommandState *state)
 {
     const column_spec_t *spec = spec_for_command(shared_command_ident(item));
-    if (spec != NULL) state.checked = task_config_get_bool(spec->visible_key);
+    if (spec != NULL) state.checked = task_config_get_bool(visible_key(spec));
     return YES;
 }
 
