@@ -45,7 +45,8 @@ row says what it is tagged.
   All Favorites and 3-Day Forecast views; right-click a tag or a view for
   **Add to Favorites**, a button for **Remove from Favorites**. Drag a
   button along the bar to put the favorites in your order (new ones join
-  at the end: views, then tags by name). The sidebar toggles with the
+  at the end: views, then tags by name). In the sidebar a favorite tag
+  carries a small ⭑ at the right of its row. The sidebar toggles with the
   button at the far left of the toolbar (⌃⌘S); drag its right edge to
   make it wider or narrower, and it keeps that width.
 - A subtask is born with its parent's tags. New Task gives the selected

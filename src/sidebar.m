@@ -13,7 +13,9 @@ static NSString * const cell_id       = @"sidebar.row";
 static NSString * const header_id     = @"sidebar.header";
 static NSString * const header_title  = @"Tags";
 static NSString * const count_id      = @"sidebar.count";   /* a tag cell's count label */
-static const CGFloat    count_gap     = 4.0;                /* text to count            */
+static NSString * const star_id       = @"sidebar.star";    /* a favorite tag's star    */
+static NSString * const star_glyph    = @"\u2b51";          /* ⭑, hidden when not one   */
+static const CGFloat    count_gap     = 4.0;                /* text to count to star    */
 
 /* ── The sidebar ─────────────────────────────────────────────────────── */
 
@@ -28,6 +30,7 @@ static const CGFloat    count_gap     = 4.0;                /* text to count    
 @property (nonatomic, copy)   NSDictionary<NSNumber *, NSNumber *> *counts; /* tag id → open
                                                               * tasks; empty while the
                                                               * counts are not shown    */
+@property (nonatomic, copy)   NSSet<NSNumber *> *favorites;  /* the favorite tags' ids  */
 @property (nonatomic, assign) BOOL                showing;   /* selecting a row from the
                                                               * window: not a choice    */
 @property (nonatomic, assign) BOOL                is_shut_down;
@@ -51,6 +54,7 @@ init_with_library:(TasksLibraryWindow *)library
     _titles  = @[];
     _counts  = @{};
     _view_counts = @[];
+    _favorites   = [NSSet set];
 
     NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
     back.material     = NSVisualEffectMaterialSidebar;
@@ -143,14 +147,17 @@ reload
         [self.rows appendBytes:&header length:sizeof header];
         [titles addObject:header_title];
     }
+    NSMutableSet<NSNumber *> *favorites = [NSMutableSet set];
     for (guint i = 0; i < tags->len; i++) {
         const TaskTag *tag = g_ptr_array_index(tags, i);
         task_sel_t     sel = { task_sel_tag, tag->id };
         [self.rows appendBytes:&sel length:sizeof sel];
         [titles addObject:tasks_tag_title(tag)];
+        if (tag->favorite) [favorites addObject:@(tag->id)];
     }
     task_ptr_array_free_tags(tags);
-    self.titles = titles;
+    self.titles    = titles;
+    self.favorites = favorites;
     [self read_counts];
 
     self.showing = YES;
@@ -321,11 +328,12 @@ tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row
 }
 
 /*
- * tableView:viewForTableColumn:row: — a row's cell: its label and, for a
- * view or a tag while the counts are shown, its open tasks' count at the
- * right.  To
- * VoiceOver the cell is one static text — the bare name and the count —
- * not the emoji, the name and the count apart.
+ * tableView:viewForTableColumn:row: — a row's cell: its label, for a view
+ * or a tag while the counts are shown its open tasks' count, and at the
+ * right a star for a favorite tag.  The star keeps its place when hidden,
+ * so the counts of favorite and other rows line up.  To VoiceOver the cell
+ * is one static text — the bare name, the count and "favorite" — not the
+ * emoji, the name, the count and the star apart.
  *
  * Inputs:
  *   table  — the table
@@ -364,29 +372,48 @@ tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(N
         [count setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
         [cell addSubview:count];
+        NSTextField *star = [NSTextField labelWithString:star_glyph];
+        star.identifier = star_id;
+        star.font       = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        star.textColor  = NSColor.secondaryLabelColor;
+        star.accessibilityElement = NO;
+        star.translatesAutoresizingMaskIntoConstraints = NO;
+        [star setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [cell addSubview:star];
         [NSLayoutConstraint activateConstraints:@[
             [text.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor
                                                 constant:shared_look_sidebar_text_pad],
             [text.trailingAnchor constraintLessThanOrEqualToAnchor:count.leadingAnchor
                                                             constant:-count_gap],
             [text.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
-            [count.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor
-                                                 constant:-shared_look_sidebar_count_pad],
+            [count.trailingAnchor constraintEqualToAnchor:star.leadingAnchor
+                                                 constant:-count_gap],
             [count.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            [star.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor
+                                                constant:-shared_look_sidebar_count_pad],
+            [star.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
         ]];
     }
-    NSNumber    *n     = [self count_of:[self sel_at:row]];
-    NSTextField *count = nil;
+    task_sel_t   sel      = [self sel_at:row];
+    NSNumber    *n        = [self count_of:sel];
+    BOOL         favorite = sel.kind == task_sel_tag && [self.favorites containsObject:@(sel.id)];
+    NSTextField *count    = nil;
+    NSTextField *star     = nil;
     for (NSView *v in cell.subviews) {
         if ([v.identifier isEqualToString:count_id]) count = (NSTextField *)v;
+        if ([v.identifier isEqualToString:star_id])  star  = (NSTextField *)v;
     }
     count.stringValue = n != nil ? n.stringValue : @"";
+    star.hidden       = !favorite;
     cell.textField.stringValue = self.titles[(NSUInteger)row];
     cell.textField.font = header ? [NSFont boldSystemFontOfSize:NSFont.smallSystemFontSize]
-                                 : [NSFont systemFontOfSize:NSFont.systemFontSize];
+                                 : [NSFont systemFontOfSize:shared_look_ui_font];
     cell.textField.textColor = header ? NSColor.secondaryLabelColor : NSColor.labelColor;
     NSString *name = shared_ui_label_name(self.titles[(NSUInteger)row]);
-    cell.accessibilityValue = n != nil ? [NSString stringWithFormat:@"%@, %@", name, n] : name;
+    if (n != nil)  name = [NSString stringWithFormat:@"%@, %@", name, n];
+    if (favorite)  name = [name stringByAppendingString:@", favorite"];
+    cell.accessibilityValue = name;
     return cell;
 }
 
