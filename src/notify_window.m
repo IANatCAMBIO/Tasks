@@ -465,7 +465,10 @@ make_snooze_button
     NSComboButton *btn = [self make_split_button:@"Snooze"
                                           action:@selector(snooze:)
                                             menu:menu];
-    btn.tag = snooze_default_mins;
+    btn.tag     = snooze_default_mins;
+    btn.toolTip = [NSString stringWithFormat:
+        @"Put the selected reminder away and bring it back in %ld minutes. "
+        @"The arrow offers other times.", (long)snooze_default_mins];
     return btn;
 }
 
@@ -482,9 +485,12 @@ make_dismiss_button
                                keyEquivalent:@""];
     all.target = self;
 
-    return [self make_split_button:@"Dismiss"
-                            action:@selector(dismiss_selected)
-                              menu:menu];
+    NSComboButton *btn = [self make_split_button:@"Dismiss"
+                                          action:@selector(dismiss_selected)
+                                            menu:menu];
+    btn.toolTip = @"Clear the selected reminder. A task still overdue is reminded "
+                  @"again tomorrow. The arrow offers Dismiss All.";
+    return btn;
 }
 
 /* ── Height ──────────────────────────────────────────────────────────── */
