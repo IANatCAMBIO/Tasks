@@ -167,7 +167,7 @@ The programs, all linked against the core only (no AppKit), include:
 
 | Program | Covers |
 |---|---|
-| `core_test` | the GTK app's cases: search, recurrence arithmetic, opening the shared database and refusing an old v14 file (GLib `g_test`) |
+| `core_test` | the GTK app's cases: search, recurrence arithmetic (the calendar step, the next occurrence after a completed iteration), opening the shared database and refusing an old v14 file (GLib `g_test`) |
 | `loop_test` | the main-loop service: one-shot and repeating timers, cancellation, background hand-back |
 | `config_test` | the data-folder policy and override, the fence round the GTK app's data, config defaults and write-through |
 | `shared_test` | the shared database: the column-diff update (two connections change different fields and both survive) and its stamping rules; Notes action items (the Action Items tag the schema gives them, the note lookup, the tombstone, the purge Tasks refuses); the tags Notes shares (a note's tag offered but not shown until a task carries it, its spelling kept, the favorite flags apart, the tag outliving a task while a note carries it); refreshing only on a change to Tasks' data (`change_rev`), never on its own writes; writes failing, and then succeeding, while a second process (this test re-run with `--hold`) holds the write lock past the busy timeout — this test takes about 20 s |
@@ -176,7 +176,7 @@ The programs, all linked against the core only (no AppKit), include:
 | `tags_test` | tags: adding by name (any case, trimmed), the refusals, a subtask's inherited tags, removal (the last tag too), a tag going with its last task, emoji and favorite, a tag's view and its saved order |
 | `sidebar_test` | a tag's label, the selection fallback after a rebuild |
 | `order_test` | saved orders: key spelling, the permutation, dropping keys |
-| `app_test` | the event bus, the outside-change watch (`data_version`), due-date urgency, the recurrence pass waking on a main-loop timer |
+| `app_test` | the event bus, the outside-change watch (`data_version`), due-date urgency, completing a repeating task's iteration (never Done, logged, the due date moved on, the Recurring tag), and the reconcile of a Done another writer left |
 | `cal_test` | the calendar sync against a fake calendar (the macOS Calendar is never touched): every planning rule, the binding table (dirty check, compare-and-set reschedule), whole passes — a session pushed, moved, adopted from the calendar, unscheduled by a deletion there, moved to another calendar, removed — and a Google-sync binding found again by its Google id |
 
 They work in scratch folders under `dev/test-data` and refuse to run unless
@@ -196,9 +196,10 @@ src/
   task_dates.[ch]      date helpers
   db.[ch]              Tasks' queries over the shared database (shared_db.h opens it)
   search.[ch]          search query language
-  recur.[ch]           recurring tasks
+  recur.[ch]           recurring tasks: completing an iteration, the reconcile
   cleanup.[ch]         deleting completed tasks once they are older than the retention
-  task_worker.[ch]     scheduler for the recurrence pass, the cleanup pass and the notifications
+  task_worker.[ch]     scheduler for the recurrence reconcile, the cleanup pass and the notifications
+
   task_view.[ch]       registry of sidebar views
   core_views.[ch]      the three built-in views
   task_ops.[ch]        clear-completed, the default tag

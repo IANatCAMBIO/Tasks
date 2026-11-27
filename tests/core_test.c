@@ -264,47 +264,110 @@ test_recur_advance_interval(void)
 }
 
 /*
- * test_recur_lead_default_weekly — the default lead of a weekly schedule is 3 days.
+ * recurring_task — a bare task at nine o'clock, for the next-occurrence
+ * tests.
+ *
+ * Inputs:
+ *   due      — the local midnight of its due day, 0 for none
+ *   unit     — the repeat unit
+ *   interval — the repeat count
+ *
+ * Output:
+ *   the task (no strings: do not task_free it).
  */
-static void
-test_recur_lead_default_weekly(void)
+static Task
+recurring_task(gint64 due, TaskRecurUnit unit, gint interval)
 {
-    /* weekly: half of 7 days = 3.5, rounded down to 3 days = 4320 min */
-    gint lead = task_recur_lead_default(TASK_RECUR_WEEK, 1);
-    g_assert_cmpint(lead, ==, 3 * 24 * 60);
+    Task t = { 0 };
+
+    t.due            = due;
+    t.due_time       = 9 * 60;
+    t.recur_time     = 9 * 60;
+    t.recur_unit     = unit;
+    t.recur_interval = interval;
+    return t;
 }
 
 /*
- * test_recur_lead_default_daily — the default lead of a daily schedule is 12 hours.
+ * test_recur_next_after_daily — completing a daily task due today moves it
+ * to tomorrow at the schedule's time, whether it is completed before or
+ * after the due moment.
  */
 static void
-test_recur_lead_default_daily(void)
+test_recur_next_after_daily(void)
 {
-    /* daily: half of 1 day = 12 hours = 720 min */
-    gint lead = task_recur_lead_default(TASK_RECUR_DAY, 1);
-    g_assert_cmpint(lead, ==, 12 * 60);
+    gint64 jan10 = local_midnight(2026, 1, 10);
+    gint64 jan11 = local_midnight(2026, 1, 11);
+    Task   t     = recurring_task(jan10, TASK_RECUR_DAY, 1);
+
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 12 * 3600), ==, jan11 + 9 * 3600);
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 2 * 3600),  ==, jan11 + 9 * 3600);
 }
 
 /*
- * test_recur_lead_default_hourly — the default lead of an hourly schedule is 30 minutes.
+ * test_recur_next_after_skips — a task completed weeks late lands on the
+ * first occurrence still ahead, not on the ones it missed.
  */
 static void
-test_recur_lead_default_hourly(void)
+test_recur_next_after_skips(void)
 {
-    /* hourly: half of 60 min = 30 min */
-    gint lead = task_recur_lead_default(TASK_RECUR_HOUR, 1);
-    g_assert_cmpint(lead, ==, 30);
+    gint64 jan10 = local_midnight(2026, 1, 10);
+    gint64 feb3  = local_midnight(2026, 2, 3);
+    gint64 feb4  = local_midnight(2026, 2, 4);
+    Task   t     = recurring_task(jan10, TASK_RECUR_DAY, 1);
+
+    g_assert_cmpint(task_recur_next_after(&t, feb3 + 10 * 3600), ==, feb4 + 9 * 3600);
+    /* Weekly from Saturday Jan 10: the Saturday after Feb 3 is Feb 7. */
+    t = recurring_task(jan10, TASK_RECUR_WEEK, 1);
+    g_assert_cmpint(task_recur_next_after(&t, feb3 + 10 * 3600), ==,
+                    local_midnight(2026, 2, 7) + 9 * 3600);
 }
 
 /*
- * test_recur_lead_default_nonrecurring — no schedule, no lead.
+ * test_recur_next_after_hourly — an hourly stride steps from the due
+ * moment itself and skips past now by division.
  */
 static void
-test_recur_lead_default_nonrecurring(void)
+test_recur_next_after_hourly(void)
 {
-    /* interval=0 means does not recur — lead default is 0 */
-    gint lead = task_recur_lead_default(TASK_RECUR_DAY, 0);
-    g_assert_cmpint(lead, ==, 0);
+    gint64 jan10 = local_midnight(2026, 1, 10);
+    Task   t     = recurring_task(jan10, TASK_RECUR_HOUR, 3);
+
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 10 * 3600), ==, jan10 + 12 * 3600);
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 20 * 3600), ==, jan10 + 21 * 3600);
+}
+
+/*
+ * test_recur_next_after_undated — a task with no due date is seeded as the
+ * editor would seed it; one that does not recur has no next occurrence.
+ */
+static void
+test_recur_next_after_undated(void)
+{
+    gint64 jan10 = local_midnight(2026, 1, 10);
+    Task   t     = recurring_task(0, TASK_RECUR_DAY, 1);
+
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 12 * 3600), ==,
+                    task_recur_seed(&t, jan10 + 12 * 3600));
+    g_assert_cmpint(task_recur_next_after(&t, jan10 + 12 * 3600), ==,
+                    local_midnight(2026, 1, 11) + 9 * 3600);
+    t.recur_interval = 0;
+    g_assert_cmpint(task_recur_next_after(&t, jan10), ==, 0);
+}
+
+/*
+ * test_recur_due_of — an occurrence splits into the due day and its minutes.
+ */
+static void
+test_recur_due_of(void)
+{
+    gint64 jan10    = local_midnight(2026, 1, 10);
+    gint64 due      = 0;
+    gint   due_time = 0;
+
+    g_assert_true(task_recur_due_of(jan10 + 14 * 3600 + 30 * 60, &due, &due_time));
+    g_assert_cmpint(due, ==, jan10);
+    g_assert_cmpint(due_time, ==, 14 * 60 + 30);
 }
 
 /* ---------------------------------------------------------------------------
@@ -603,10 +666,11 @@ main(int argc, char **argv)
     g_test_add_func("/recur/advance_monthly",       test_recur_advance_monthly);
     g_test_add_func("/recur/monthly_clamp",         test_recur_monthly_clamp);
     g_test_add_func("/recur/advance_interval",      test_recur_advance_interval);
-    g_test_add_func("/recur/lead_default_weekly",   test_recur_lead_default_weekly);
-    g_test_add_func("/recur/lead_default_daily",    test_recur_lead_default_daily);
-    g_test_add_func("/recur/lead_default_hourly",   test_recur_lead_default_hourly);
-    g_test_add_func("/recur/lead_default_nonrecurring", test_recur_lead_default_nonrecurring);
+    g_test_add_func("/recur/next_after_daily",      test_recur_next_after_daily);
+    g_test_add_func("/recur/next_after_skips",      test_recur_next_after_skips);
+    g_test_add_func("/recur/next_after_hourly",     test_recur_next_after_hourly);
+    g_test_add_func("/recur/next_after_undated",    test_recur_next_after_undated);
+    g_test_add_func("/recur/due_of",                test_recur_due_of);
 
     /* Database */
     g_test_add_func("/db/fresh_schema",             test_db_fresh_schema);

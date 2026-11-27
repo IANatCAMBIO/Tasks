@@ -39,6 +39,11 @@
 
 static const NSInteger snooze_default_mins = 10;
 
+/* The complete button's two faces: for a task that is marked Done, and for
+ * one that repeats, where it completes an iteration (recur.h). */
+static NSString * const complete_title = @"Mark Complete";
+static NSString * const iterate_title  = @"Complete Iteration";
+
 /* The gap between a reminder's title and its repeat badge.  The badge carries
  * it on its own left (its image is right-aligned), so the gap collapses with
  * the badge and an unrepeated reminder's title gets the width back. */
@@ -233,6 +238,9 @@ badge_image(NSUInteger n)
 @property (nonatomic, strong) SharedHero     *hero;   /* the selected reminder */
 @property (nonatomic, assign) BOOL           refresh_pending;  /* a show_items is queued */
 @property (nonatomic, strong) NSButton      *expand_btn;       /* the chevron */
+@property (nonatomic, strong) NSButton      *complete_btn;     /* Mark Complete /
+                                                                * Complete Iteration */
+
 @property (nonatomic, assign) BOOL           expanded;         /* window fits every reminder */
 
 + (instancetype)shared;
@@ -314,12 +322,13 @@ init_window
     [btn_bar addSubview:snooze_btn];
     [btn_bar addSubview:dismiss_btn];
 
-    NSButton *complete_btn = [NSButton buttonWithTitle:@"Mark Complete" target:self
-                                                action:@selector(mark_complete)];
-    complete_btn.bezelStyle = NSBezelStyleRounded;
-    complete_btn.font       = [NSFont systemFontOfSize:shared_look_ui_font];
-    complete_btn.translatesAutoresizingMaskIntoConstraints = NO;
-    [btn_bar addSubview:complete_btn];
+    _complete_btn = [NSButton buttonWithTitle:complete_title target:self
+                                       action:@selector(mark_complete)];
+    _complete_btn.bezelStyle = NSBezelStyleRounded;
+    _complete_btn.font       = [NSFont systemFontOfSize:shared_look_ui_font];
+    _complete_btn.translatesAutoresizingMaskIntoConstraints = NO;
+    [btn_bar addSubview:_complete_btn];
+    NSButton *complete_btn = _complete_btn;
 
     _expand_btn = [NSButton buttonWithTitle:@"" target:self action:@selector(toggle_expanded:)];
     _expand_btn.bezelStyle = NSBezelStyleRounded;
@@ -672,7 +681,11 @@ open_clicked:(id)sender
 }
 
 /*
- * update_hero — refresh the hero area to match the currently selected row.
+ * update_hero — refresh the hero area to match the currently selected row,
+ * and name the complete button for what it does to that row's task: Mark
+ * Complete, or Complete Iteration for a task that repeats (recur.h).  With
+ * several rows selected the button keeps the plain wording; each task
+ * still gets what it needs.
  */
 - (void)
 update_hero
@@ -680,10 +693,19 @@ update_hero
     NSInteger row = _table.selectedRow;
     if (row < 0 || row >= (NSInteger)_items.count) {
         [_hero set_title:@"" subtitle:nil];
+        _complete_btn.title = complete_title;
         return;
     }
     TasksReminderItem *item = _items[(NSUInteger)row];
     [_hero set_title:item.title subtitle:item.subtitle];
+
+    BOOL repeats = NO;
+    if (_table.selectedRowIndexes.count == 1 && self.app != NULL && self.app->db != NULL) {
+        Task *task = task_db_task_get(self.app->db, item.task_id);
+        repeats = task != NULL && task->recur_interval > 0;
+        task_free(task);
+    }
+    _complete_btn.title = repeats ? iterate_title : complete_title;
 }
 
 /*
@@ -763,9 +785,10 @@ show_after_removal:(NSInteger)row
 }
 
 /*
- * mark_complete — mark the task of every selected reminder done, and remove
- * those reminders.  A task whose write fails is reported in the status bar
- * and keeps its reminder.
+ * mark_complete — mark the task of every selected reminder done (an
+ * iteration completed, for a task that repeats: task_db_task_set_status),
+ * and remove those reminders.  A task whose write fails is reported in the
+ * status bar and keeps its reminder.
  */
 - (void)
 mark_complete
@@ -774,13 +797,16 @@ mark_complete
     if (rows.count == 0 || self.app == NULL || self.app->db == NULL) return;
 
     NSMutableIndexSet *done = [NSMutableIndexSet indexSet];
+    __block NSUInteger iterations = 0;
     [rows enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
         (void)stop;
         TasksReminderItem *item = self->_items[i];
         Task *task = task_db_task_get(self.app->db, item.task_id);
-        BOOL  ok   = task == NULL || task->deleted
+        BOOL  live = task != NULL && !task->deleted;
+        BOOL  ok   = !live
                   || task_db_task_set_status(self.app->db, item.task_id,
                                              task_status_apply_done(task->status, TRUE));
+        if (ok && live && task->recur_interval > 0) iterations++;
         task_free(task);
         if (ok) {
             [done addIndex:i];
@@ -790,8 +816,14 @@ mark_complete
     }];
     if (done.count == 0) return;
 
-    task_app_status(self.app, "%lu task%s \xe2\x80\x94 Completed", (unsigned long)done.count,
-                    done.count == 1 ? "" : "s");
+    if (iterations == done.count) {
+        task_app_status(self.app, "%lu task%s \xe2\x80\x94 Iteration completed",
+                        (unsigned long)done.count, done.count == 1 ? "" : "s");
+    } else {
+        task_app_status(self.app, "%lu task%s \xe2\x80\x94 Completed", (unsigned long)done.count,
+                        done.count == 1 ? "" : "s");
+    }
+
     NSInteger first = (NSInteger)done.firstIndex;
     [_items removeObjectsAtIndexes:done];
     [self show_after_removal:first];

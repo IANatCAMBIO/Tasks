@@ -14,9 +14,12 @@
  *                local midnight), status (TaskStatus), priority
  *                (sorts first in every view), position, updated_at,
  *                deleted, completed_at,
- *                recur_interval / recur_unit / recur_time / recur_lead /
- *                recur_next / recur_start (the recurrence schedule),
+ *                recur_interval / recur_unit / recur_time / recur_start
+ *                (the recurrence schedule; the due date is its next
+ *                iteration),
  *                scheduled_start / scheduled_duration (the day planner)
+ *   task_completion  id, task_id, completed_at, occurrence — one row per
+ *                completed iteration of a recurring task (recur.h)
  *   attachments  id, task_id, path, added_at
  *   sync_state   key, value
  *   tags         id, name (UNIQUE, compared case-insensitively; never
@@ -83,7 +86,9 @@ typedef struct {
  *
  * DONE is exactly the old boolean `done`: it strikes the title through,
  * hides the row under the completed-visibility toggle, stamps
- * completed_at.  NEW and IN_PROGRESS are both "not done".
+ * completed_at.  NEW and IN_PROGRESS are both "not done".  A RECURRING
+ * task never holds DONE: asking for it completes one iteration instead
+ * (task_db_task_set_status, recur.h).
  * ------------------------------------------------------------------------- */
 typedef enum {
     TASK_STATUS_NEW         = SHARED_DB_TASK_STATUS_NEW,
@@ -137,12 +142,10 @@ typedef enum {
 #define TASK_RECUR_N_UNITS 6
 
 /* The column defaults a task starts with — the time of day a recurrence
- * is anchored at, the time a due date means, the recurrence lead's ceiling
- * and a planner session's length — are SHARED_DB_TASK_*_DEFAULT
- * (shared_db.h), one definition for both apps and the schema.  The recur
- * time PHASE-LOCKS the minute and hour units ("starting at 09:00, every 3
- * hours" means 9, 12, 3); the lead is a CEILING, task_recur_lead_default
- * takes the lesser of it and half the repeat period.                       */
+ * is anchored at, the time a due date means and a planner session's
+ * length — are SHARED_DB_TASK_*_DEFAULT (shared_db.h), one definition for
+ * both apps and the schema.  The recur time PHASE-LOCKS the minute and
+ * hour units ("starting at 09:00, every 3 hours" means 9, 12, 3).         */
 
 /* One task or subtask.  Strings are owned by the struct.
  *
@@ -177,23 +180,21 @@ typedef struct {
                                       * schema 202 with no known time)     */
     gboolean  deleted;
     gint64    completed_at;          /* unix; when the task was LAST
-                                      * completed.  0 = never.  Nothing
-                                      * clears it, so it outlives someone
-                                      * reopening the task               */
+                                      * completed, or (a recurring task)
+                                      * last completed an iteration.
+                                      * 0 = never.  Nothing clears it, so
+                                      * it outlives someone reopening the
+                                      * task                               */
 
-    /* The recurrence schedule.  See recur.h for the rule these six spell
-     * out together.                                                        */
+    /* The recurrence schedule.  See recur.h for the rule these four spell
+     * out together with the due date, which is the next iteration.         */
     gint      recur_interval;        /* repeat every N units; 0 = never     */
     TaskRecurUnit recur_unit;        /* the unit of that N                  */
     gint      recur_time;            /* minutes past local midnight; the
                                       * time of day a dated occurrence
-                                      * lands on (ignored by the minute
-                                      * and hour units)                    */
-    gint      recur_lead;            /* minutes BEFORE an occurrence that a
-                                      * completed task is reset to New     */
-    gint64    recur_next;            /* unix time of the next occurrence;
-                                      * 0 = not computed yet (the pass
-                                      * seeds it)                          */
+                                      * lands on; the minute and hour
+                                      * units phase-lock their stride to
+                                      * it when recur_start is set        */
     gint64    recur_start;           /* unix LOCAL MIDNIGHT of the day
                                       * the schedule is anchored on — the
                                       * "starting Monday" half of "every
@@ -214,6 +215,16 @@ typedef struct {
     gint64    task_id;
     gchar    *path;                  /* absolute file path (owned)          */
 } TaskAttachment;
+
+/* One completed iteration of a recurring task (recur.h).                   */
+typedef struct {
+    gint64    id;
+    gint64    task_id;
+    gint64    completed_at;          /* unix; when it was completed         */
+    gint64    occurrence;            /* unix; the due moment it was for
+                                      * (task_due_instant), 0 when the
+                                      * task had no due date              */
+} TaskCompletion;
 
 void task_free(Task *t);
 
@@ -342,7 +353,7 @@ gint64 task_db_task_create(TaskDatabase *db, gint64 parent_id, const gchar *titl
  *
  * The editable fields: title, notes, due, due_time, status,
  * priority, the recurrence schedule (recur_interval, recur_unit,
- * recur_time, recur_lead, recur_next, recur_start) and the day-planner
+ * recur_time, recur_start) and the day-planner
  * session (scheduled_start, scheduled_duration).  updated_at is stamped
  * only when a SYNCED field is among them (title, notes, due, due_time,
  * status), never for the local-only ones (priority, the
@@ -368,36 +379,45 @@ Task *task_dup(const Task *t);
  * parent to In Progress when a subtask enters Done, in the same
  * transaction (the caller's when one is open): one busy wait under a held
  * lock, and FALSE with nothing written when either write fails.  Each
- * returns TRUE when written.                                               */
+ * returns TRUE when written.
+ *
+ * DONE ON A RECURRING TASK IS NOT A STATUS: set_status answers it by
+ * completing the task's current iteration (task_recur_complete, recur.h)
+ * — the completion logged, the due date moved on, the status In Progress
+ * — so every gesture that means "done" in this app (the checkbox, the
+ * menus, the board, the Reminders panel, a subtask's tick) does the right
+ * thing without knowing whether the task recurs.  The row is read first
+ * to find out; that read joins the same transaction.                      */
 gboolean task_db_task_set_status(TaskDatabase *db, gint64 id, TaskStatus status);
 gboolean task_db_task_set_priority(TaskDatabase *db, gint64 id, gboolean priority);
 
 /* ---------------------------------------------------------------------------
- * The recurrence pass's two write paths (see recur.h for the rule; these
- * are only the SQL).  Both are called from the main thread.
+ * Recurrence (see recur.h for the rule; these are only the SQL).  All
+ * called from the main thread.
  *
- * task_db_tasks_recurring() — every visible task whose recur_interval is
- * set, in id order.  The candidate set of one pass; a few thousand rows
- * scanned every few minutes needs no index of its own.
+ * task_db_task_recur_complete() — one iteration of task `id` is complete:
+ * log it in task_completion (`completed_at`, and `occurrence`, the due
+ * moment it was for — 0 when the task had none), stamp completed_at and
+ * updated_at, set the status to In Progress (a recurring task is New only
+ * until its first iteration), write the NEXT iteration's `due` and
+ * `due_time`, and move a New parent to In Progress — all in ONE
+ * transaction, the caller's when one is open.  updated_at IS stamped: due
+ * and status are synced fields, and a move Notes cannot see never reaches
+ * the note's line.  Returns TRUE when written.
  *
- * task_db_task_recur_apply() — an occurrence has come due: write `due`
- * and the `due_time` it lands at, reset a DONE task to New, store the
- * FOLLOWING occurrence in recur_next, and stamp updated_at.  The status CASE reads the OLD row (gotcha 8), so
- * "was it Done?" is asked once.  completed_at is left ALONE — reopening a
- * task for its next repeat does not un-complete the last one.
- * updated_at IS stamped here —
- * due and status are synced fields, and a roll-forward the sync cannot see
- * is a roll-forward that never reaches Google or Notes.
+ * task_db_tasks_recurring_done() — every live recurring task whose status
+ * is Done, in id order: what another writer (Notes, a script) left for
+ * the reconcile to complete.  A few thousand rows scanned on a refresh
+ * needs no index of its own.
  *
- * task_db_task_recur_set_next() — store recur_next ALONE, with NO
- * updated_at bump.  The next-occurrence stamp is local bookkeeping (the
- * same rule priority follows): seeding it, or advancing past an
- * occurrence that changed nothing, must not dirty the row for sync.
+ * task_db_task_completions() — a task's completed iterations, newest
+ * first.  TaskCompletion* elements; free with
+ * task_ptr_array_free_completions.  Never NULL.
  * ------------------------------------------------------------------------- */
-GPtrArray *task_db_tasks_recurring(TaskDatabase *db);
-gboolean task_db_task_recur_apply(TaskDatabase *db, gint64 id, gint64 due,
-                              gint due_time, gint64 next);
-gboolean task_db_task_recur_set_next(TaskDatabase *db, gint64 id, gint64 next);
+gboolean task_db_task_recur_complete(TaskDatabase *db, gint64 id, gint64 completed_at,
+                                     gint64 occurrence, gint64 due, gint due_time);
+GPtrArray *task_db_tasks_recurring_done(TaskDatabase *db);
+GPtrArray *task_db_task_completions(TaskDatabase *db, gint64 task_id);
 
 /* Set or clear a task's day-planner schedule.  Both fields are
  * LOCAL-ONLY and do NOT stamp updated_at.  Pass start_unix = 0 to
@@ -633,5 +653,7 @@ gchar *task_db_task_note(TaskDatabase *db, gint64 task_id);
 /* Free helper for the GPtrArrays above.                                    */
 void task_ptr_array_free_tasks(GPtrArray *a);
 void task_ptr_array_free_attachments(GPtrArray *a);
+void task_ptr_array_free_completions(GPtrArray *a);
+
 
 #endif /* TASK_DB_H */

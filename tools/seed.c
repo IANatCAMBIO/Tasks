@@ -16,7 +16,6 @@
  */
 
 #include "db.h"
-#include "recur.h"
 #include "task_app.h"
 #include "task_config.h"
 #include "task_dates.h"
@@ -268,9 +267,8 @@ seed_one(TaskApp *app, const seed_task_t *spec, gint64 parent_id,
     if (spec->recur_interval > 0) {
         t->recur_interval = spec->recur_interval;
         t->recur_unit     = spec->recur_unit;
-        t->recur_lead     = task_recur_lead_default(spec->recur_unit,
-                                                    spec->recur_interval);
     }
+
     t->status = spec->status;
     task_db_task_update(app->db, before, t);
     task_free(before);

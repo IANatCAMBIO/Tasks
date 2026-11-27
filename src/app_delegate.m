@@ -552,8 +552,9 @@ build_menu_bar
     [edit_menu addItem:command(@"find")];
     [edit_menu addItem:NSMenuItem.separatorItem];
     for (NSString *flag in @[@"mark-done", @"set-priority"]) {
-        [edit_menu addItem:tasks_command_flag_item(flag, YES, NO)];
-        [edit_menu addItem:tasks_command_flag_item(flag, NO, NO)];
+        [edit_menu addItem:tasks_command_flag_item(flag, YES, TASKS_FLAG_ONE)];
+        [edit_menu addItem:tasks_command_flag_item(flag, NO, TASKS_FLAG_ONE)];
+
     }
     [edit_menu addItem:[self destinations_item:@"add-tag"]];
 

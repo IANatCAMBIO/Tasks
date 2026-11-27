@@ -1,8 +1,8 @@
 /*
  * task_edit — what the task editor's fields MEAN: reading typed dates,
  * times and counts without ever losing a stored value to half-typed text,
- * the recurrence lead as a count and a unit, and turning the editor's
- * schedule controls into the recurrence fields of a Task.
+ * and turning the editor's schedule controls into the recurrence fields of
+ * a Task.
  *
  * The editor saves while the user is still typing (a debounce, not a
  * commit), so every reader here takes the value currently stored and keeps
@@ -26,18 +26,12 @@
 
 #include "db.h"
 
-/* The lead is shown as a count of minutes, hours, days or weeks: the first
- * four TaskRecurUnit values, so a lead unit IS a TaskRecurUnit. */
-#define TASK_EDIT_LEAD_N_UNITS 4
-
 /* Bytes task_edit_time_format writes: "HH:MM" and its terminator. */
 #define TASK_EDIT_TIME_LEN 6
 
-/* The ranges of the editor's two counts. */
-#define TASK_EDIT_EVERY_MIN 1       /* "Repeat every N ..."               */
+/* The range of the editor's count: "Repeat every N ...". */
+#define TASK_EDIT_EVERY_MIN 1
 #define TASK_EDIT_EVERY_MAX 999
-#define TASK_EDIT_LEAD_MIN  0       /* "Reset to New N ... beforehand"    */
-#define TASK_EDIT_LEAD_MAX  999
 
 /* The Scheduling section's time of day while the task is not scheduled
  * (minutes past midnight, 09:00), and the longest session it accepts. */
@@ -57,9 +51,6 @@ typedef struct {
                                      * reads as days                      */
     const char *recur_start_text;   /* the Starting date field            */
     const char *recur_time_text;    /* the Starting time field, "HH:MM"   */
-    int         lead_count;         /* TASK_EDIT_LEAD_MIN..MAX            */
-    int         lead_unit;          /* 0..TASK_EDIT_LEAD_N_UNITS - 1; out
-                                     * of range reads as days             */
     const char *sched_date_text;    /* the Scheduling date; empty = not
                                      * scheduled                          */
     const char *sched_time_text;    /* its time, "HH:MM"                  */
@@ -125,7 +116,7 @@ void task_edit_time_format(int minutes, int fallback, char out[TASK_EDIT_TIME_LE
 int task_edit_duration_parse(const char *text, int current);
 
 /*
- * task_edit_count_parse — a whole-number field ("every N", the lead count).
+ * task_edit_count_parse — a whole-number field ("every N").
  *
  * Inputs:
  *   text    — the field's text; NULL reads as empty
@@ -139,75 +130,28 @@ int task_edit_duration_parse(const char *text, int current);
 int task_edit_count_parse(const char *text, int lo, int hi, int current);
 
 /*
- * task_edit_lead_minutes — a lead given as a count and a unit, in the
- * minutes the database stores.
- *
- * Inputs:
- *   count — how many
- *   unit  — 0..TASK_EDIT_LEAD_N_UNITS - 1; anything else reads as days
- *
- * Output:
- *   the lead in minutes.
- */
-int task_edit_lead_minutes(int count, int unit);
-
-/*
- * task_edit_lead_split — a stored lead as the count and unit to show: the
- * LARGEST unit that divides it exactly, so 4320 minutes reads "3 days" and
- * 90 minutes stays "90 minutes".
- *
- * Inputs:
- *   minutes — the stored lead; zero or less reads as 0 minutes
- *   count   — receives the count
- *   unit    — receives the unit, 0..TASK_EDIT_LEAD_N_UNITS - 1
- */
-void task_edit_lead_split(int minutes, int *count, int *unit);
-
-/*
- * task_edit_lead_follow — keep the lead on its DEFAULT while the user has
- * not chosen one, as the repeat period changes.
- *
- * The default lead depends on the period (task_recur_lead_default: a week,
- * or half the period when that is shorter).  When "every N units" moves,
- * a lead that still equals the default for the period it was shown with
- * is replaced by the default for the new period; a lead the user typed is
- * left alone.  A schedule being switched on (nothing seen before) always
- * takes the default.
- *
- * Inputs:
- *   seen_every — in: the interval the lead was last matched against, 0 for
- *                "repeat was off"; out: the form's interval
- *   seen_unit  — in/out: likewise the unit
- *   form       — the controls as they stand (repeat, every, unit and the
- *                lead count and unit are read)
- *   lead       — receives the new lead in minutes, only when the function
- *                returns true
- *
- * Output:
- *   true when the lead must be replaced by *lead (the caller shows it with
- *   task_edit_lead_split); false when it stays as it is.
- */
-bool task_edit_lead_follow(int *seen_every, int *seen_unit, const task_edit_form_t *form,
-                           int *lead);
-
-/*
  * task_edit_apply — write the form's due date, due time, planner session and
  * recurrence schedule into a task about to be saved.  Each field falls back to the value the task
  * already holds when its text is partial or invalid, with ONE exception
  * carried from the GTK build: a schedule time that cannot be read becomes
- * SHARED_DB_TASK_RECUR_TIME_DEFAULT, not the stored time.  recur_next is NOT
- * touched: it is the editor's bookkeeping (task_edit_reseed).
+ * SHARED_DB_TASK_RECUR_TIME_DEFAULT, not the stored time.
  *
  * The Scheduling section goes the same way: an empty date unschedules the
  * task (scheduled_start 0), a date schedules it at the time given (09:00
  * when the task had none), and a time or length that cannot be read keeps
  * the stored one.
  *
+ * The status is held to the recurrence rule (recur.h): a task that
+ * repeats is never Done, so a Done status on a task the form makes
+ * recurring becomes In Progress — the same reading the checkbox gives an
+ * untick, work resumed.  The editor's pop-up offers Complete Iteration in
+ * Done's place for such a task, which is an action, not a status.
+ *
  * Inputs:
  *   form — the controls as they stand
- *   t    — the task as stored; its due, due_time, scheduled_start,
- *          scheduled_duration and recur_* fields (other than recur_next)
- *          are overwritten
+ *   t    — the task as stored, its status already set from the pop-up; its
+ *          due, due_time, scheduled_start, scheduled_duration and recur_*
+ *          fields are overwritten, and its status corrected as above
  */
 void task_edit_apply(const task_edit_form_t *form, Task *t);
 
@@ -215,29 +159,32 @@ void task_edit_apply(const task_edit_form_t *form, Task *t);
  * task_edit_schedule — the schedule the form describes as a bare Task, for
  * the recurrence helpers of recur.h (task_recur_describe, task_recur_seed).
  * Unlike task_edit_apply there is no stored task behind it: a date that
- * cannot be read is "none".
+ * cannot be read is "none", and a time that cannot be read is the default.
  *
  * Inputs:
- *   form       — the controls as they stand
- *   recur_next — the next occurrence to carry, 0 for "not computed"
+ *   form — the controls as they stand
  *
  * Output:
- *   a Task with only due, the recur_* fields and nothing else set (its
- *   strings are NULL: do not task_free it).
+ *   a Task with only due, due_time, the recur_* fields and nothing else
+ *   set (its strings are NULL: do not task_free it).
  */
-Task task_edit_schedule(const task_edit_form_t *form, int64_t recur_next);
+Task task_edit_schedule(const task_edit_form_t *form);
 
 /*
- * task_edit_reseed — the schedule was edited: its next occurrence, computed
- * afresh by the same function the recurrence pass uses (task_recur_seed).
+ * task_edit_reseed — the schedule was edited: the first occurrence at or
+ * after `now`, which is what the editor puts in the due date and time
+ * (task_recur_seed; the same function completing an iteration falls back
+ * to for a task without a due date, so the two can never seed
+ * differently).
  *
  * Inputs:
  *   form — the controls as they stand
  *   now  — the present moment, unix seconds
  *
  * Output:
- *   the first occurrence at or after `now`, or 0 when repeat is off.
+ *   the occurrence, or 0 when repeat is off.
  */
 int64_t task_edit_reseed(const task_edit_form_t *form, int64_t now);
+
 
 #endif /* TASK_EDIT_H */

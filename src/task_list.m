@@ -1140,7 +1140,9 @@ refresh_everything_later
  * refilled, moved only if the header sort now puts it elsewhere — so the
  * selection, the scroll position and every other row stay as they are.
  * Only a task that must VANISH (completed while completed tasks are
- * hidden) takes a full refresh.
+ * hidden) takes a full refresh.  Ticking a task that repeats completes an
+ * iteration instead (task_db_task_set_status, recur.h): the box stays
+ * clear, the due date moves on, and the message says where to.
  *
  * Inputs:
  *   sender — the checkbox
@@ -1166,17 +1168,24 @@ done_clicked:(NSButton *)sender
         g_free(what);
         return;
     }
-    if (done) {
+    /* Fetched again for the completion date the database just stamped (and,
+     * for a repeating task, the due date it moved to). */
+    Task *task = task_db_task_get(library.app->db, task_id);
+    if (task != NULL && task->recur_interval > 0) {
+        gchar *when = task_schedule_when(task_due_instant(task->due, task->due_time));
+        task_app_status(library.app, "\xe2\x80\x9c%s\xe2\x80\x9d \xe2\x80\x94 Iteration completed, "
+                        "next due %s", old->title, when);
+        g_free(when);
+    } else if (done) {
         task_app_status(library.app, "\xe2\x80\x9c%s\xe2\x80\x9d \xe2\x80\x94 Completed", old->title);
     }
-
-    /* Fetched again for the completion date the database just stamped. */
-    Task *task = task_db_task_get(library.app->db, task_id);
-    if (task == NULL || (done && !task_config_get_bool(TASK_CFG_SHOW_COMPLETED))) {
+    if (task == NULL || (task->status == TASK_STATUS_DONE &&
+                         !task_config_get_bool(TASK_CFG_SHOW_COMPLETED))) {
         task_free(task);
         [self refresh_everything_later];
         return;
     }
+
 
     TaskRowCtx ctx;
     task_row_ctx_init(library.app, &ctx);

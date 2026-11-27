@@ -10,9 +10,6 @@
 /* The last minute of a day, in minutes past midnight. */
 #define LAST_MINUTE (23 * 60 + 59)
 
-/* A lead unit in minutes, indexed by TaskRecurUnit: minute, hour, day, week. */
-static const int lead_unit_minutes[TASK_EDIT_LEAD_N_UNITS] = { 1, 60, 1440, 10080 };
-
 /*
  * skip_spaces — step over spaces and tabs.
  *
@@ -174,54 +171,6 @@ task_edit_duration_parse(const char *text, int current)
 }
 
 /*
- * lead_unit_or_days — a lead unit index, with anything out of range read as
- * days (what a control with no selection is taken to mean).
- *
- * Inputs:
- *   unit — the index as a control reported it
- *
- * Output:
- *   0..TASK_EDIT_LEAD_N_UNITS - 1.
- */
-static int
-lead_unit_or_days(int unit)
-{
-    return unit >= 0 && unit < TASK_EDIT_LEAD_N_UNITS ? unit : (int)TASK_RECUR_DAY;
-}
-
-/*
- * task_edit_lead_minutes — a count and a unit as stored minutes.
- * Inputs/output are documented in task_edit.h.
- */
-int
-task_edit_lead_minutes(int count, int unit)
-{
-    return count * lead_unit_minutes[lead_unit_or_days(unit)];
-}
-
-/*
- * task_edit_lead_split — stored minutes as the count and unit to show.
- * Inputs are documented in task_edit.h.
- */
-void
-task_edit_lead_split(int minutes, int *count, int *unit)
-{
-    *count = 0;
-    *unit  = (int)TASK_RECUR_MINUTE;
-    if (minutes <= 0) return;
-
-    /* Largest unit first; minutes divide everything, so the loop always
-     * ends by setting both. */
-    for (int i = TASK_EDIT_LEAD_N_UNITS - 1; i >= 0; i--) {
-        if (minutes % lead_unit_minutes[i] == 0) {
-            *count = minutes / lead_unit_minutes[i];
-            *unit  = i;
-            return;
-        }
-    }
-}
-
-/*
  * form_every — the interval the form describes.
  *
  * Inputs:
@@ -254,32 +203,7 @@ form_unit(const task_edit_form_t *form)
 }
 
 /*
- * task_edit_lead_follow — move an untouched lead to the new period's
- * default.
- * Inputs/output are documented in task_edit.h.
- */
-bool
-task_edit_lead_follow(int *seen_every, int *seen_unit, const task_edit_form_t *form, int *lead)
-{
-    int every = form_every(form);
-    int unit  = (int)form_unit(form);
-    if (every == *seen_every && unit == *seen_unit) return false;
-
-    /* "Untouched" means: still what the default was for the period the
-     * lead was last matched against. */
-    int  was     = task_recur_lead_default((TaskRecurUnit)*seen_unit, *seen_every);
-    int  shown   = task_edit_lead_minutes(form->lead_count, form->lead_unit);
-    bool follows = *seen_every <= 0 || shown == was;
-
-    *seen_every = every;
-    *seen_unit  = unit;
-    if (follows) *lead = task_recur_lead_default((TaskRecurUnit)unit, every);
-    return follows;
-}
-
-/*
- * schedule_read — the form's schedule controls into a task's recur_* fields
- * (all but recur_next).
+ * schedule_read — the form's schedule controls into a task's recur_* fields.
  *
  * Inputs:
  *   form — the controls as they stand
@@ -293,7 +217,6 @@ schedule_read(const task_edit_form_t *form, Task *t)
     t->recur_unit     = form_unit(form);
     t->recur_time     = task_edit_time_parse(form->recur_time_text, SHARED_DB_TASK_RECUR_TIME_DEFAULT);
     t->recur_start    = task_edit_date_parse(form->recur_start_text, t->recur_start);
-    t->recur_lead     = task_edit_lead_minutes(form->lead_count, form->lead_unit);
 }
 
 /*
@@ -331,6 +254,12 @@ task_edit_apply(const task_edit_form_t *form, Task *t)
     t->due_time = task_edit_time_parse(form->due_time_text, t->due_time);
     session_read(form, t);
     schedule_read(form, t);
+    /* A repeating task is never Done (recur.h): the pop-up cannot ask for
+     * it, but a task that was Done when its repeat was switched on can
+     * arrive here saying so. */
+    if (t->recur_interval > 0 && t->status == TASK_STATUS_DONE) {
+        t->status = TASK_STATUS_IN_PROGRESS;
+    }
 }
 
 /*
@@ -338,13 +267,13 @@ task_edit_apply(const task_edit_form_t *form, Task *t)
  * Inputs/output are documented in task_edit.h.
  */
 Task
-task_edit_schedule(const task_edit_form_t *form, int64_t recur_next)
+task_edit_schedule(const task_edit_form_t *form)
 {
     Task t = { 0 };
 
-    t.due = task_edit_date_parse(form->due_text, 0);
+    t.due      = task_edit_date_parse(form->due_text, 0);
+    t.due_time = task_edit_time_parse(form->due_time_text, SHARED_DB_TASK_DUE_TIME_DEFAULT);
     schedule_read(form, &t);
-    t.recur_next = recur_next;
     return t;
 }
 
@@ -355,7 +284,7 @@ task_edit_schedule(const task_edit_form_t *form, int64_t recur_next)
 int64_t
 task_edit_reseed(const task_edit_form_t *form, int64_t now)
 {
-    Task t = task_edit_schedule(form, 0);
+    Task t = task_edit_schedule(form);
 
     return task_recur_seed(&t, now);
 }

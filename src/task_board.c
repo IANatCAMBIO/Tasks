@@ -260,6 +260,9 @@ task_board_drop(TaskApp *app, task_sel_t sel, const task_board_t *board,
     int64_t    *alive     = malloc(n_moving * sizeof *alive);
     size_t      n_alive   = 0;
     size_t      n_status  = 0;
+    size_t      n_iterate = 0;      /* of those, repeating tasks dropped on
+                                     * Done: an iteration completed, and
+                                     * the card stays In Progress (recur.h) */
     const char *one_title = NULL;   /* the first card that changed lane   */
     if (alive == NULL) abort();
 
@@ -279,15 +282,17 @@ task_board_drop(TaskApp *app, task_sel_t sel, const task_board_t *board,
         size_t     index;
         if (!task_board_find(board, moving[i], &shown_in, &index)) continue;
 
-        Task *task  = task_db_task_get(app->db, moving[i]);
-        bool  gone  = task == NULL || task->deleted;
-        bool  moves = !gone && task->status != lane;
+        Task *task    = task_db_task_get(app->db, moving[i]);
+        bool  gone    = task == NULL || task->deleted;
+        bool  moves   = !gone && task->status != lane;
+        bool  iterate = moves && lane == TASK_STATUS_DONE && task->recur_interval > 0;
         task_free(task);
         if (gone) continue;
 
         alive[n_alive++] = moving[i];
         if (!moves) continue;
         ok = task_db_task_set_status(app->db, moving[i], lane);
+        if (iterate) n_iterate++;
         if (n_status++ == 0) one_title = board->lanes[shown_in].cards[index]->title;
     }
     if (!task_db_transaction_end(app->db, ok)) {
@@ -302,12 +307,13 @@ task_board_drop(TaskApp *app, task_sel_t sel, const task_board_t *board,
         ? task_board_reorder(board, alive, n_alive, lane, slot, &count) : NULL;
     if (order != NULL) task_order_save(TASK_CFG_FAMILY_KANBAN, sel, order, (int)count);
 
+    const char *landed = n_iterate == n_status ? "Iteration completed" : task_status_label(lane);
     if (n_status == 1) {
-        task_app_status(app, "\xe2\x80\x9c%s\xe2\x80\x9d \xe2\x80\x94 %s", one_title,
-                        task_status_label(lane));
+        task_app_status(app, "\xe2\x80\x9c%s\xe2\x80\x9d \xe2\x80\x94 %s", one_title, landed);
     } else if (n_status > 1) {
-        task_app_status(app, "%zu tasks \xe2\x80\x94 %s", n_status, task_status_label(lane));
+        task_app_status(app, "%zu tasks \xe2\x80\x94 %s", n_status, landed);
     }
+
 
     bool changed = n_status > 0 || order != NULL;
     free(order);

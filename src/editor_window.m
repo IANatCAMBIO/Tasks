@@ -57,6 +57,7 @@ static const NSLayoutPriority notes_height_preferred = NSLayoutPriorityDefaultLo
 
 static NSString * const subtask_cell_id    = @"subtask";
 static NSString * const attachment_cell_id = @"attachment";
+static NSString * const completion_cell_id = @"completion";
 
 /* The checkbox inside a subtask cell, found again with viewWithTag:. */
 static const NSInteger subtask_check_tag = 1;
@@ -653,15 +654,12 @@ mouseDown:(NSEvent *)event
 @property (nonatomic, strong) NSTextField   *every_field;
 @property (nonatomic, strong) NSStepper     *every_stepper;
 @property (nonatomic, strong) NSPopUpButton *unit_popup;        /* index is a TaskRecurUnit */
-@property (nonatomic, strong) NSTextField   *lead_field;
-@property (nonatomic, strong) NSStepper     *lead_stepper;
-@property (nonatomic, strong) NSPopUpButton *lead_unit_popup;
 @property (nonatomic, strong) NSTextField   *recur_summary;
-@property (nonatomic, assign) int64_t        recur_next;        /* the schedule's next
-                                                                 * occurrence; saved with
-                                                                 * the task                 */
-@property (nonatomic, assign) int            seen_every;        /* the period the lead was  */
-@property (nonatomic, assign) int            seen_unit;         /* last matched against     */
+@property (nonatomic, strong) NSStackView   *completion_rows;   /* the completed iterations:
+                                                                 * its label and list, shown
+                                                                 * while there are any       */
+@property (nonatomic, strong) NSTableView   *completion_table;
+@property (nonatomic, assign) GPtrArray     *completions;       /* TaskCompletion *; owned   */
 
 /* Saving. */
 @property (nonatomic, assign) BOOL       save_pending;          /* a debounced save is due  */
@@ -761,6 +759,7 @@ dealloc
 {
     task_ptr_array_free_tasks(_subtasks);
     task_ptr_array_free_attachments(_attachments);
+    task_ptr_array_free_completions(_completions);
     task_free(_loaded);
 }
 
@@ -1071,8 +1070,9 @@ build_scheduling
 
 /*
  * build_recurrence — the Recurrence section: what it does, the switch, and
- * the body the switch shows (three rows whose leading labels line up, and
- * the summary).  The body is hidden, never greyed, while the switch is off.
+ * the body the switch shows (two rows whose leading labels line up, the
+ * summary, and the completed iterations).  The body is hidden, never
+ * greyed, while the switch is off.
  *
  * Output:
  *   the section view.
@@ -1084,8 +1084,10 @@ build_recurrence
                                             action:@selector(recur_control_changed:)];
     self.recur_check.font    = [NSFont systemFontOfSize:shared_look_ui_font];
     self.recur_check.toolTip =
-        @"Give this task a repeating schedule.  Switching it off leaves the task exactly "
-        @"where it is and stops it coming back.";
+        @"Give this task a repeating schedule: it is then never Done — completing it "
+        @"completes one iteration and moves the due date to the next.  Switching it off "
+        @"leaves the task where it is, lets it be marked Done, and takes the Recurring "
+        @"tag off.";
 
     /* Row 1: Starting <date> at <time>. */
     self.recur_start_field = entry_field(@"YYYY-MM-DD", date_field_w,
@@ -1108,50 +1110,49 @@ build_recurrence
         [units addObject:tasks_string(task_recur_unit_label((TaskRecurUnit)unit))];
     }
     self.every_field = entry_field(@"", count_field_w,
-        @"How often this task comes back.  A set time before each repeat, a COMPLETED task "
-        @"is put back to New and its due date moves to that repeat.", self);
+        @"How often this task comes back.  Completing an iteration moves the due date "
+        @"on by this much.", self);
     self.every_stepper = count_stepper(TASK_EDIT_EVERY_MIN, TASK_EDIT_EVERY_MAX, self,
                                        @selector(stepper_changed:));
     self.unit_popup = tasks_popup_button(units, self, @selector(recur_control_changed:));
     NSStackView *every = row_stack(@[self.every_field, self.every_stepper, self.unit_popup]);
 
-    /* Row 3: Reset to New <N> <unit> beforehand.  The lead's units are the
-     * first TASK_EDIT_LEAD_N_UNITS repeat units. */
-    self.lead_field = entry_field(@"", count_field_w,
-        @"How far ahead of each repeat a completed task is reopened.  It is shortened "
-        @"automatically when it would not fit inside the repeat itself.", self);
-    self.lead_stepper = count_stepper(TASK_EDIT_LEAD_MIN, TASK_EDIT_LEAD_MAX, self,
-                                      @selector(stepper_changed:));
-    self.lead_unit_popup = tasks_popup_button(
-        [units subarrayWithRange:NSMakeRange(0, TASK_EDIT_LEAD_N_UNITS)], self,
-        @selector(recur_control_changed:));
-    NSStackView *lead = row_stack(@[self.lead_field, self.lead_stepper, self.lead_unit_popup,
-                                    form_label(@"beforehand")]);
-
     NSGridView *grid = [NSGridView gridViewWithViews:@[
         @[form_label(@"Starting"), starting],
         @[form_label(@"Repeat every"), every],
-        @[form_label(@"Reset to New"), lead],
     ]];
     grid.rowSpacing    = tasks_look_form_spacing;
     grid.columnSpacing = row_gap;
     grid.rowAlignment  = NSGridRowAlignmentNone;
     [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
-    /* The lead is a different question about the same schedule. */
-    [grid rowAtIndex:2].topPadding = tasks_look_form_spacing;
+
+    /* The completed iterations: a list like the subtasks', read-only, under
+     * its own label; the whole thing hidden while there are none, because
+     * an empty box says less than the summary's "not completed yet". */
+    self.completion_table = [[SharedTable alloc] initWithFrame:NSZeroRect];
+    NSScrollView *scroll  = list_scroll(self.completion_table, self);
+    self.completion_table.toolTip = @"When each iteration of this task was completed, newest "
+                                    @"first, and the due date it was completed for";
+    self.completion_rows = column_stack(tasks_look_form_spacing);
+    add_row(self.completion_rows, form_label(@"Completed iterations:"));
+    add_row(self.completion_rows, scroll);
+    self.completion_rows.hidden = YES;
 
     self.recur_summary = shared_ui_note(@"", form_w);
     self.recur_body = column_stack(tasks_look_form_spacing);
     add_row(self.recur_body, grid);
     add_row(self.recur_body, self.recur_summary);
+    add_row(self.recur_body, self.completion_rows);
     self.recur_body.hidden = YES;
 
     NSStackView *section = column_stack(tasks_look_form_spacing);
     add_row(section, shared_ui_heading(@"Recurrence"));
     add_row(section, shared_ui_note(
-        @"Recurrence will change the Due Date of your task to the next specified iteration "
-        @"date and time.  Additionally, completed tasks will be set to New X (defaults to a "
-        @"week, or less on a shorter repeat) before that Due Date to give you lead time.", form_w));
+        @"A repeating task is never Done.  Its due date is the next iteration: completing "
+        @"the task (the checkbox, Complete Iteration, the Reminders panel) logs that "
+        @"iteration here and moves the due date to the one after.  It is New until its "
+        @"first iteration is completed and In Progress from then on, and carries the "
+        @"\xf0\x9f\x94\x84 Recurring tag.", form_w));
     add_row(section, self.recur_check);
     add_row(section, self.recur_body);
     return section;
@@ -1254,7 +1255,6 @@ show_task:(const Task *)task
         }
         if (is_editing(self.recur_start_field)) loaded->recur_start    = before->recur_start;
         if (is_editing(self.every_field))       loaded->recur_interval = before->recur_interval;
-        if (is_editing(self.lead_field))        loaded->recur_lead     = before->recur_lead;
     }
     task_free(self.loaded);
     self.loaded = loaded;
@@ -1284,13 +1284,10 @@ show_task:(const Task *)task
     [self.unit_popup selectItemAtIndex:repeats ? (NSInteger)task->recur_unit : TASK_RECUR_DAY];
     [self show_date:task->recur_start in:self.recur_start_field];
     show_time(self.recur_time_field, task->recur_time, SHARED_DB_TASK_RECUR_TIME_DEFAULT);
-    [self show_lead:task->recur_lead];
-    self.seen_every = repeats ? task->recur_interval : 0;
-    self.seen_unit  = repeats ? (int)task->recur_unit : (int)TASK_RECUR_DAY;
-    self.recur_next = task->recur_next;
 
     [self reload_subtasks];
     [self reload_attachments];
+    [self reload_completions];
     [self refresh_title];
     [self refresh_recurrence];
 }
@@ -1436,7 +1433,9 @@ show_tags
 /*
  * drop_removed_tags — take off the task every tag that is no longer a
  * token in the field (the user deleted it).  Text still being typed never
- * names a stored tag that is not also a token, so it removes nothing.
+ * names a stored tag that is not also a token, so it removes nothing.  The
+ * Recurring tag of a task that repeats is the schema's, not the user's
+ * (recur.h): it is kept, and its token comes back when the edit ends.
  */
 - (void)
 drop_removed_tags
@@ -1447,10 +1446,12 @@ drop_removed_tags
     }
 
     GPtrArray *tags    = task_db_task_tags(self.app->db, self.task_id);
+    BOOL       repeats = self.loaded != NULL && self.loaded->recur_interval > 0;
     BOOL       changed = NO;
     for (guint i = 0; i < tags->len; i++) {
         const TaskTag *tag = g_ptr_array_index(tags, i);
         if (has_name(tokens, tasks_string(tag->name))) continue;
+        if (repeats && g_ascii_strcasecmp(tag->name, SHARED_DB_RECUR_TAG_NAME) == 0) continue;
 
         if (task_db_task_tag_remove(self.app->db, self.task_id, tag->id) > 0) {
             changed = YES;
@@ -1658,24 +1659,6 @@ show_count:(int)count in:(NSTextField *)field stepper:(NSStepper *)stepper
     show_text(field, [NSString stringWithFormat:@"%ld", (long)stepper.integerValue], YES);
 }
 
-/*
- * show_lead: — show a lead as a count and the largest unit that divides it;
- * nothing changes while the count is being edited (the unit too, since a
- * save multiplies the two).
- *
- * Inputs:
- *   minutes — the lead in minutes
- */
-- (void)
-show_lead:(int)minutes
-{
-    int count = 0, unit = 0;
-
-    if (is_editing(self.lead_field)) return;
-    task_edit_lead_split(minutes, &count, &unit);
-    [self show_count:count in:self.lead_field stepper:self.lead_stepper];
-    [self.lead_unit_popup selectItemAtIndex:unit];
-}
 
 /*
  * show_completed: — the read-only line saying when the task was last
@@ -1739,8 +1722,6 @@ form
         .unit             = (int)self.unit_popup.indexOfSelectedItem,
         .recur_start_text = self.recur_start_field.stringValue.UTF8String,
         .recur_time_text  = recur_time.UTF8String,
-        .lead_count       = (int)self.lead_stepper.integerValue,
-        .lead_unit        = (int)self.lead_unit_popup.indexOfSelectedItem,
         .sched_date_text     = self.sched_date_field.stringValue.UTF8String,
         .sched_time_text     = sched_time.UTF8String,
         .sched_duration_text = self.sched_duration_field.stringValue.UTF8String,
@@ -1789,7 +1770,6 @@ save_now
                                                                    : TASK_STATUS_NEW;
     edited.priority = self.priority_check.state == NSControlStateValueOn;
     task_edit_apply(&form, &edited);
-    edited.recur_next = self.recur_next;
 
     gint written = task_db_task_update(self.app->db, self.loaded, &edited);
     if (written < 0) {
@@ -1800,10 +1780,6 @@ save_now
         return NO;
     }
     if (written == 0) return YES;
-
-    /* A schedule that now fires sooner has to wake the recurrence pass. */
-    task_recur_wake_by(self.app, edited.recur_next > 0
-        ? edited.recur_next - task_recur_lead_seconds(&edited) : 0);
 
     BOOL  status_moved = edited.status != self.loaded->status;
     BOOL  session_moved = edited.scheduled_start != self.loaded->scheduled_start ||
@@ -1848,7 +1824,13 @@ queue_save
 }
 
 /*
- * status_changed: — the status pop-up: saved at once.
+ * status_changed: — the status pop-up: saved at once.  On a repeating task
+ * the third item is Complete Iteration, an action rather than a status:
+ * the pending edits are saved first (the schedule the iteration is
+ * completed against must be the one stored), the iteration is completed
+ * (task_db_task_set_status folds Done into that), and the task is shown
+ * again as the database now has it — In Progress, the next due date, one
+ * more completed iteration.
  *
  * Inputs:
  *   sender — the pop-up (unused)
@@ -1856,7 +1838,40 @@ queue_save
 - (void)
 status_changed:(id)sender
 {
-    [self save_now];
+    BOOL iterate = self.status_popup.indexOfSelectedItem == TASK_STATUS_DONE &&
+                   self.recur_check.state == NSControlStateValueOn;
+    if (!iterate) {
+        [self save_now];
+        return;
+    }
+
+    [self show_status:self.loaded->status];      /* the pop-up names no state */
+    if (![self save_now]) return;
+    if (!task_db_task_set_status(self.app->db, self.task_id, TASK_STATUS_DONE)) {
+        task_app_write_failed(self.app, "The completed iteration");
+        return;
+    }
+    [self reload];
+    task_app_status(self.app, "\xe2\x80\x9c%s\xe2\x80\x9d \xe2\x80\x94 Iteration completed, "
+                    "next due %s", self.loaded->title, [self due_text].UTF8String);
+    task_app_notify_tasks(self.app);
+}
+
+/*
+ * due_text — the loaded row's due date and time in a sentence, for a
+ * status message: "11/30/26 at 9:00 AM".
+ *
+ * Output:
+ *   the text (autoreleased); "" for a task with no due date.
+ */
+- (NSString *)
+due_text
+{
+    gchar    *when = task_schedule_when(task_due_instant(self.loaded->due, self.loaded->due_time));
+    NSString *text = tasks_string(when);
+
+    g_free(when);
+    return text;
 }
 
 /*
@@ -1893,53 +1908,140 @@ resync_status
 /* ── Recurrence ─────────────────────────────────────────────────────── */
 
 /*
- * recur_changed — any schedule control changed: let an untouched lead
- * follow the new period, recompute the next occurrence, redraw the summary
- * and the fold, and queue a save.
+ * recur_changed — any schedule control changed: the due date and time
+ * become the schedule's first occurrence (task_edit_reseed — the due date
+ * IS the next iteration, recur.h), a Done status gives way to In Progress
+ * (a repeating task is never Done), the summary and the fold are redrawn,
+ * and a save is queued.  A due field being typed in is left alone, like
+ * every other field show_task: respects.
  */
 - (void)
 recur_changed
 {
-    task_edit_form_t form = [self form];
-    int seen_every = self.seen_every, seen_unit = self.seen_unit, lead = 0;
+    task_edit_form_t form     = [self form];
+    int64_t          seed     = task_edit_reseed(&form, (int64_t)time(NULL));
+    gint64           due      = 0;
+    int              due_time = 0;
 
-    if (task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead)) {
-        [self show_lead:lead];
-        form = [self form];
+
+    if (seed > 0 && task_recur_due_of(seed, &due, &due_time)) {
+        [self show_date:due in:self.due_field];
+        show_time(self.due_time_field, due_time, SHARED_DB_TASK_DUE_TIME_DEFAULT);
     }
-    self.seen_every = seen_every;
-    self.seen_unit  = seen_unit;
-
-    self.recur_next = task_edit_reseed(&form, (int64_t)time(NULL));
+    if (form.repeat && self.status_popup.indexOfSelectedItem == TASK_STATUS_DONE) {
+        [self show_status:TASK_STATUS_IN_PROGRESS];
+    }
     [self refresh_recurrence];
     [self queue_save];
 }
 
 /*
  * refresh_recurrence — the Recurrence block's single applier: write the
- * summary from the controls, then fit the window, which shows or hides the
- * body according to the switch.  The fit comes last because the summary is
- * a wrapped label whose height depends on its text.
+ * summary from the controls (with the completed iterations' count), name
+ * the status pop-up's third item for what it does on this task (Done, or
+ * Complete Iteration), show the completed iterations when there are any,
+ * then fit the window, which shows or hides the body according to the
+ * switch.  The fit comes last because the summary is a wrapped label whose
+ * height depends on its text.
  */
 - (void)
 refresh_recurrence
 {
     task_edit_form_t form     = [self form];
-    Task             schedule = task_edit_schedule(&form, self.recur_next);
+    Task             schedule = task_edit_schedule(&form);
     gchar           *summary  = task_recur_describe(&schedule, (int64_t)time(NULL));
     NSString        *text     = tasks_string(summary);
     g_free(summary);
 
+    guint n = self.completions != NULL ? self.completions->len : 0;
+    if (form.repeat && n == 0) {
+        text = [text stringByAppendingString:@"\nNo iterations completed yet."];
+    } else if (form.repeat) {
+        text = [text stringByAppendingFormat:@"\nCompleted %u time%s.", n, n == 1 ? "" : "s"];
+    }
+    [self.status_popup itemAtIndex:TASK_STATUS_DONE].title =
+        form.repeat ? @"Complete Iteration" : tasks_string(task_status_label(TASK_STATUS_DONE));
+
     /* The fit (two layout passes of the whole form) only when it would
      * change something: the summary's text, whose wrapped height it sets,
-     * or a fold that is not yet as its switch says. */
+     * a list that appears or goes, or a fold that is not yet as its switch
+     * says. */
+    BOOL rows_now = form.repeat && n > 0;
     BOOL body_now = self.recur_check.state == NSControlStateValueOn;
     BOOL changed  = ![self.recur_summary.stringValue isEqualToString:text] ||
+                    self.completion_rows.hidden == rows_now ||
                     self.recur_body.hidden == body_now ||
                     self.advanced_box.hidden == self.advanced_shown;
 
     self.recur_summary.stringValue = text;
+    self.completion_rows.hidden    = !rows_now;
     if (changed) [self refit_animated:YES];
+}
+
+/*
+ * reload_completions — read the task's completed iterations from the
+ * database and show them.  The summary's count and the list's visibility
+ * follow in refresh_recurrence, which every caller runs after this.
+ */
+- (void)
+reload_completions
+{
+    task_ptr_array_free_completions(self.completions);
+    self.completions = task_db_task_completions(self.app->db, self.task_id);
+    [self.completion_table reloadData];
+}
+
+/*
+ * completion_text: — one completed iteration as its row reads: when it
+ * was completed, and the due moment it was for when the task had one.
+ *
+ * Inputs:
+ *   row — the row
+ *
+ * Output:
+ *   the text (autoreleased).
+ */
+- (NSString *)
+completion_text:(NSInteger)row
+{
+    const TaskCompletion *c    = g_ptr_array_index(self.completions, (guint)row);
+    gchar                *when = task_schedule_when(c->completed_at);
+    NSString             *text = tasks_string(when);
+
+    g_free(when);
+    if (c->occurrence != 0) {
+        gchar *due = task_schedule_when(c->occurrence);
+        text = [text stringByAppendingFormat:@" — due %@", tasks_string(due)];
+        g_free(due);
+    }
+    return text;
+}
+
+/*
+ * completion_cell — a new, empty row view for the completed iterations: a
+ * small label.
+ *
+ * Output:
+ *   the cell view.
+ */
+- (NSTableCellView *)
+completion_cell
+{
+    NSTableCellView *cell  = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSTextField     *label = [NSTextField labelWithString:@""];
+
+    label.font          = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    cell.identifier = completion_cell_id;
+    cell.textField  = label;
+    [cell addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:cell_pad],
+        [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-cell_pad],
+        [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
 }
 
 /*
@@ -1955,34 +2057,29 @@ recur_control_changed:(id)sender
 }
 
 /*
- * stepper_changed: — a count's arrows: show the new value in its field.
+ * stepper_changed: — the "every" count's arrows: show the new value in its
+ * field.
  *
  * Inputs:
- *   sender — the "every" or the lead stepper
+ *   sender — the stepper
  */
 - (void)
 stepper_changed:(NSStepper *)sender
 {
-    NSTextField *field = sender == self.every_stepper ? self.every_field : self.lead_field;
-
-    field.integerValue = sender.integerValue;
+    self.every_field.integerValue = sender.integerValue;
     [self recur_changed];
 }
 
 /*
- * count_typed: — a count field's text changed: move its stepper to the
+ * count_typed — the "every" field's text changed: move its stepper to the
  * number typed, or leave it where it is while the text is not one.
- *
- * Inputs:
- *   field — the "every" or the lead field
  */
 - (void)
-count_typed:(NSTextField *)field
+count_typed
 {
-    BOOL       every   = field == self.every_field;
-    NSStepper *stepper = every ? self.every_stepper : self.lead_stepper;
+    NSStepper *stepper = self.every_stepper;
 
-    stepper.integerValue = task_edit_count_parse(field.stringValue.UTF8String,
+    stepper.integerValue = task_edit_count_parse(self.every_field.stringValue.UTF8String,
                                                  (int)stepper.minValue, (int)stepper.maxValue,
                                                  (int)stepper.integerValue);
     [self recur_changed];
@@ -2634,10 +2731,11 @@ refresh_list_buttons
 }
 
 /*
- * numberOfRowsInTableView: — how many subtasks or attachments there are.
+ * numberOfRowsInTableView: — how many subtasks, attachments or completed
+ * iterations there are.
  *
  * Inputs:
- *   table — the subtask or the attachment table
+ *   table — the subtask, the attachment or the completion table
  *
  * Output:
  *   the row count.
@@ -2645,17 +2743,19 @@ refresh_list_buttons
 - (NSInteger)
 numberOfRowsInTableView:(NSTableView *)table
 {
-    const GPtrArray *rows = table == self.subtask_table ? self.subtasks : self.attachments;
+    const GPtrArray *rows = table == self.subtask_table    ? self.subtasks
+                          : table == self.completion_table ? self.completions
+                                                           : self.attachments;
 
     return rows != NULL ? (NSInteger)rows->len : 0;
 }
 
 /*
- * tableView:viewForTableColumn:row: — the view of one row of either list,
- * reused where the table has one to spare.
+ * tableView:viewForTableColumn:row: — the view of one row of any of the
+ * three lists, reused where the table has one to spare.
  *
  * Inputs:
- *   table  — the subtask or the attachment table
+ *   table  — the subtask, the attachment or the completion table
  *   column — its only column (unused)
  *   row    — the row
  *
@@ -2671,6 +2771,12 @@ viewForTableColumn:(NSTableColumn *)column
         NSTableCellView *cell = [table makeViewWithIdentifier:subtask_cell_id owner:nil]
             ?: [self subtask_cell];
         [self fill_subtask_cell:cell row:row];
+        return cell;
+    }
+    if (table == self.completion_table) {
+        NSTableCellView *cell = [table makeViewWithIdentifier:completion_cell_id owner:nil]
+            ?: [self completion_cell];
+        cell.textField.stringValue = [self completion_text:row];
         return cell;
     }
 
@@ -2840,8 +2946,8 @@ controlTextDidChange:(NSNotification *)note
     } else if (field == self.due_field || field == self.sched_date_field ||
                field == self.sched_duration_field) {
         [self queue_save];
-    } else if (field == self.every_field || field == self.lead_field) {
-        [self count_typed:field];
+    } else if (field == self.every_field) {
+        [self count_typed];
     } else {
         [self recur_changed];
     }
@@ -3190,7 +3296,10 @@ shut_down
     self.subtask_table.delegate      = nil;
     self.attachment_table.dataSource = nil;
     self.attachment_table.delegate   = nil;
+    self.completion_table.dataSource = nil;
+    self.completion_table.delegate   = nil;
 }
+
 
 /*
  * windowWillClose: — the window is closing: tear down, then leave the

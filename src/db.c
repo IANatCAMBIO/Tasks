@@ -3,6 +3,7 @@
  * =========================================================================== */
 
 #include "db.h"
+#include "recur.h"
 #include "task_paths.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -190,8 +191,8 @@ column_text_dup(sqlite3_stmt *st, int col)
 }
 
 /* The status codes as SQL literals (shared_db.h defines the values once).  */
-#define DONE_SQL SHARED_DB_STR(SHARED_DB_TASK_STATUS_DONE)
-#define NEW_SQL  SHARED_DB_STR(SHARED_DB_TASK_STATUS_NEW)
+#define DONE_SQL        SHARED_DB_STR(SHARED_DB_TASK_STATUS_DONE)
+#define IN_PROGRESS_SQL SHARED_DB_STR(SHARED_DB_TASK_STATUS_IN_PROGRESS)
 
 /* now() — current unix time, the updated_at stamp.                         */
 static gint64
@@ -282,6 +283,18 @@ task_ptr_array_free_attachments(GPtrArray *a)
         return;
     for (guint i = 0; i < a->len; i++)
         task_attachment_free(g_ptr_array_index(a, i));
+    g_ptr_array_free(a, TRUE);
+}
+
+/* task_ptr_array_free_completions() — free TaskCompletion*s (plain
+ * structs, no owned strings).  NULL-safe.                                  */
+void
+task_ptr_array_free_completions(GPtrArray *a)
+{
+    if (a == NULL)
+        return;
+    for (guint i = 0; i < a->len; i++)
+        g_free(g_ptr_array_index(a, i));
     g_ptr_array_free(a, TRUE);
 }
 
@@ -425,9 +438,8 @@ tombstone_each(TaskDatabase *db, const gchar *parents, gint64 owner, const gchar
                   "id, COALESCE(parent_id, 0), title, " notes ", due, " \
                   "status, position, updated_at, deleted, "\
                   "completed_at, priority, "\
-                  "recur_interval, recur_unit, recur_time, recur_lead, "\
-                  "recur_next, recur_start, due_time, "\
-                  "scheduled_start, scheduled_duration, created_at"
+                  "recur_interval, recur_unit, recur_time, recur_start, "\
+                  "due_time, scheduled_start, scheduled_duration, created_at"
 #define TASK_COLS       TASK_COLS_WITH("notes")
 /* The same shape with the notes left out (an empty string in their
  * place), for a query whose rows are read for their titles alone: the
@@ -461,22 +473,20 @@ read_task(sqlite3_stmt *st)
                         ? (TaskRecurUnit)u : TASK_RECUR_MINUTE;
     }
     t->recur_time   = sqlite3_column_int(st, 13);
-    t->recur_lead   = sqlite3_column_int(st, 14);
-    t->recur_next   = sqlite3_column_int64(st, 15);
-    t->recur_start  = sqlite3_column_int64(st, 16);
+    t->recur_start  = sqlite3_column_int64(st, 14);
     /* Clamped on the way IN, like recur_unit above: a hand-edited or
      * out-of-range value would otherwise format as a nonsense clock time
      * on every row that shows one.                                       */
     {
-        gint m = sqlite3_column_int(st, 17);
+        gint m = sqlite3_column_int(st, 15);
         t->due_time = (m >= 0 && m <= 23 * 60 + 59) ? m
                                                     : SHARED_DB_TASK_DUE_TIME_DEFAULT;
     }
-    t->scheduled_start    = sqlite3_column_int64(st, 18);
-    t->scheduled_duration = sqlite3_column_int(st, 19);
+    t->scheduled_start    = sqlite3_column_int64(st, 16);
+    t->scheduled_duration = sqlite3_column_int(st, 17);
     if (t->scheduled_duration <= 0)
         t->scheduled_duration = SHARED_DB_TASK_SCHEDULED_DURATION_DEFAULT;
-    t->created_at = sqlite3_column_int64(st, 20);
+    t->created_at = sqlite3_column_int64(st, 18);
     if (t->title == NULL) t->title = g_strdup("");
     if (t->notes == NULL) t->notes = g_strdup("");
     return t;
@@ -749,8 +759,6 @@ static const struct {
     { "recur_interval", EDIT_INT,   offsetof(Task, recur_interval), FALSE },
     { "recur_unit",     EDIT_INT,   offsetof(Task, recur_unit),     FALSE },
     { "recur_time",     EDIT_INT,   offsetof(Task, recur_time),     FALSE },
-    { "recur_lead",     EDIT_INT,   offsetof(Task, recur_lead),     FALSE },
-    { "recur_next",     EDIT_INT64, offsetof(Task, recur_next),     FALSE },
     { "recur_start",    EDIT_INT64, offsetof(Task, recur_start),    FALSE },
     { "scheduled_start",    EDIT_INT64, offsetof(Task, scheduled_start),    FALSE },
     { "scheduled_duration", EDIT_INT,   offsetof(Task, scheduled_duration), FALSE },
@@ -896,6 +904,10 @@ task_db_task_update(TaskDatabase *db, const Task *before, const Task *after)
  * untouched since the last sync and there is no record that anything
  * happened.  Status is the successor of a SYNCED field, not a local flag
  * like priority: a change to it is a change to the task.
+ *
+ * Done on a RECURRING task is folded into completing its iteration (db.h,
+ * recur.h): the row is read first, inside the same transaction, so the
+ * schedule it is completed against is the one being written over.
  * ------------------------------------------------------------------------- */
 gboolean
 task_db_task_set_status(TaskDatabase *db, gint64 id, TaskStatus status)
@@ -903,6 +915,14 @@ task_db_task_set_status(TaskDatabase *db, gint64 id, TaskStatus status)
     gboolean own = FALSE;
     if (!txn_join(db, &own))
         return FALSE;
+    if (status == TASK_STATUS_DONE) {
+        Task    *t      = task_db_task_get(db, id);
+        gboolean recurs = t != NULL && t->recur_interval > 0;
+        gboolean done   = recurs && task_recur_complete(db, t, now());
+        task_free(t);
+        if (recurs)
+            return txn_leave(db, own, done);
+    }
     sqlite3_stmt *st = NULL;
     gboolean      ok = FALSE;
     if (sqlite3_prepare_v2(shared_db_handle(db->shared),
@@ -990,85 +1010,100 @@ task_db_tasks_scheduled_for_day(TaskDatabase *db, gint64 lo, gint64 hi)
 }
 
 /* ---------------------------------------------------------------------------
- * The recurrence pass's SQL (see db.h and recur.h).
+ * Recurrence SQL (see db.h and recur.h).
  * ------------------------------------------------------------------------- */
 
-/* task_db_tasks_recurring() — one pass's candidate set.  Tombstones are
- * excluded: a deleted task's schedule is over, and rolling one forward
- * would resurrect it in every view the moment the tombstone is purged.     */
+/* ---------------------------------------------------------------------------
+ * task_db_task_recur_complete() — one iteration is complete (see db.h).
+ *
+ * Two statements in ONE transaction, so the halves cannot come apart: the
+ * completion logged, then the row moved on — completed_at and updated_at
+ * stamped, the status In Progress, the next iteration's due date and its
+ * time of day.  due_time is what makes "every Monday at 9:00 AM" land a
+ * due date that actually says 9:00 — the schedule's time of day reaching
+ * the task rather than staying locked in the schedule.  Then the parent,
+ * as every other way into Done does (parent_started): an iteration done is
+ * work done.
+ * ------------------------------------------------------------------------- */
+gboolean
+task_db_task_recur_complete(TaskDatabase *db, gint64 id, gint64 completed_at,
+                            gint64 occurrence, gint64 due, gint due_time)
+{
+    gboolean own = FALSE;
+    if (!txn_join(db, &own))
+        return FALSE;
+    sqlite3_stmt *st = NULL;
+    gboolean      ok = FALSE;
+    if (sqlite3_prepare_v2(shared_db_handle(db->shared),
+            "INSERT INTO task_completion (task_id, completed_at, occurrence) "
+            "VALUES (?1, ?2, ?3)", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, id);
+        sqlite3_bind_int64(st, 2, completed_at);
+        sqlite3_bind_int64(st, 3, occurrence);
+        ok = step_done(db, st, "task completion log", NULL);
+    } else {
+        step_done(db, NULL, "task completion log", NULL);
+    }
+    sqlite3_finalize(st);
+    st = NULL;
+    if (ok && sqlite3_prepare_v2(shared_db_handle(db->shared),
+            "UPDATE tasks SET due = ?1, due_time = ?2, "
+            "status = " IN_PROGRESS_SQL ", "
+
+            "completed_at = ?3, updated_at = ?4 WHERE id = ?5", -1,
+            &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, due);
+        sqlite3_bind_int(st, 2, due_time);
+        sqlite3_bind_int64(st, 3, completed_at);
+        sqlite3_bind_int64(st, 4, now());
+        sqlite3_bind_int64(st, 5, id);
+        ok = step_done(db, st, "task recur complete", NULL);
+    } else if (ok) {
+        step_done(db, NULL, "task recur complete", NULL);
+        ok = FALSE;
+    }
+    sqlite3_finalize(st);
+    if (ok)
+        ok = parent_started(db, id);
+    return txn_leave(db, own, ok);
+}
+
+/* task_db_tasks_recurring_done() — the reconcile's candidate set (see
+ * db.h).  Tombstones are excluded: a deleted task's schedule is over, and
+ * completing an iteration would move a due date nobody can see.            */
 GPtrArray *
-task_db_tasks_recurring(TaskDatabase *db)
+task_db_tasks_recurring_done(TaskDatabase *db)
 {
     return task_query(db,
         "SELECT " TASK_COLS " FROM tasks WHERE recur_interval > 0 AND "
-        "deleted = 0 ORDER BY id", 0, 0, 0);
+        "status = " DONE_SQL " AND deleted = 0 ORDER BY id", 0, 0, 0);
 }
 
-/* ---------------------------------------------------------------------------
- * task_db_task_recur_apply() — an occurrence came due (see db.h).
- *
- * ONE statement, so the halves of a roll-forward cannot come apart: the
- * new due date AND its time of day, the reset of a COMPLETED task back to
- * New, and the stamp of the occurrence AFTER this one.  due_time is what
- * makes "every Monday at 9:00 AM" land a due date that actually says 9:00
- * — the schedule's time of day reaching the task rather than staying
- * locked in the schedule.  The status CASE reads the OLD
- * status (gotcha 8), which is what lets "was it Done?" be asked once here
- * rather than read back in a second statement.
- *
- * completed_at is deliberately NOT in this statement.  Reopening a task
- * for its next repeat does not un-complete the last one, and the stamp is
- * how the editor still says when that was — which is most of the point of
- * keeping it on a recurring task.
- *
- * A task that was NOT Done keeps whichever status it had: New stays New
- * and In Progress stays In Progress.  Resetting work already under way
- * would throw away the only thing that distinguishes them.
- * ------------------------------------------------------------------------- */
-gboolean
-task_db_task_recur_apply(TaskDatabase *db, gint64 id, gint64 due,
-                         gint due_time, gint64 next)
+/* task_db_task_completions() — a task's completed iterations, newest
+ * first (see db.h).                                                        */
+GPtrArray *
+task_db_task_completions(TaskDatabase *db, gint64 task_id)
 {
-    sqlite3_stmt *st = NULL;
-    gboolean      ok = FALSE;
+    GPtrArray    *out = g_ptr_array_new();
+    sqlite3_stmt *st  = NULL;
     if (sqlite3_prepare_v2(shared_db_handle(db->shared),
-            "UPDATE tasks SET due = ?1, due_time = ?5, "
-            "status       = CASE WHEN status = " DONE_SQL " THEN " NEW_SQL " ELSE status END, "
-            "recur_next = ?2, updated_at = ?3 WHERE id = ?4", -1,
+            "SELECT id, task_id, completed_at, occurrence FROM task_completion "
+            "WHERE task_id = ? ORDER BY completed_at DESC, id DESC", -1,
             &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_int64(st, 1, due);
-        sqlite3_bind_int64(st, 2, next);
-        sqlite3_bind_int64(st, 3, now());
-        sqlite3_bind_int64(st, 4, id);
-        sqlite3_bind_int(st, 5, due_time);
-        ok = step_done(db, st, "task recur apply", NULL);
+        sqlite3_bind_int64(st, 1, task_id);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            TaskCompletion *c = g_new0(TaskCompletion, 1);
+            c->id           = sqlite3_column_int64(st, 0);
+            c->task_id      = sqlite3_column_int64(st, 1);
+            c->completed_at = sqlite3_column_int64(st, 2);
+            c->occurrence   = sqlite3_column_int64(st, 3);
+            g_ptr_array_add(out, c);
+        }
     } else {
-        step_done(db, NULL, "task recur apply", NULL);
+        step_done(db, NULL, "task completions", NULL);
     }
     sqlite3_finalize(st);
-    return ok;
-}
-
-/* task_db_task_recur_set_next() — store the next-occurrence stamp alone
- * (see db.h).  Deliberately NO updated_at bump, the same rule
- * set_priority follows: this is local bookkeeping, and seeding
- * or advancing it must not dirty the row for sync.                          */
-gboolean
-task_db_task_recur_set_next(TaskDatabase *db, gint64 id, gint64 next)
-{
-    sqlite3_stmt *st = NULL;
-    gboolean      ok = FALSE;
-    if (sqlite3_prepare_v2(shared_db_handle(db->shared),
-            "UPDATE tasks SET recur_next = ?1 WHERE id = ?2", -1,
-            &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_int64(st, 1, next);
-        sqlite3_bind_int64(st, 2, id);
-        ok = step_done(db, st, "task recur set next", NULL);
-    } else {
-        step_done(db, NULL, "task recur set next", NULL);
-    }
-    sqlite3_finalize(st);
-    return ok;
+    return out;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1819,9 +1854,10 @@ task_db_task_purge(TaskDatabase *db, gint64 id)
  * still being worked on is never taken on its own.
  *
  * A family holding a RECURRING task is never finished work — the task
- * comes back round, and the completed state it is sitting in is the state
- * the recurrence pass undoes before the next occurrence.  A yearly task
- * completed seven months ago would otherwise be deleted as stale.         */
+ * comes back round.  This app never leaves one at Done (recur.h), but an
+ * outside writer can, and the reconcile that completes that iteration
+ * must find the row still there.                                          */
+
 #define CLEANUP_OLD_SQL(cut) \
     "h.parent_id IS NULL AND h.status = " DONE_SQL \
     " AND " DONE_SINCE_SQL("h") " < " cut \

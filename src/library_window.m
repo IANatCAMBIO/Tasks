@@ -1044,15 +1044,18 @@ task_context_menu
     }
 
     if (task != NULL) {
-        [menu addItem:tasks_command_flag_item(@"mark-done", task->status != TASK_STATUS_DONE, NO)];
+        /* A repeating task is never Done: its item completes an iteration. */
+        [menu addItem:tasks_command_flag_item(@"mark-done", task->status != TASK_STATUS_DONE,
+                                              task->recur_interval > 0 ? TASKS_FLAG_RECURRING
+                                                                       : TASKS_FLAG_ONE)];
         [menu addItem:NSMenuItem.separatorItem];
-        [menu addItem:tasks_command_flag_item(@"set-priority", !task->priority, NO)];
+        [menu addItem:tasks_command_flag_item(@"set-priority", !task->priority, TASKS_FLAG_ONE)];
     } else {
-        [menu addItem:tasks_command_flag_item(@"mark-done", YES, YES)];
-        [menu addItem:tasks_command_flag_item(@"mark-done", NO, YES)];
+        [menu addItem:tasks_command_flag_item(@"mark-done", YES, TASKS_FLAG_SEVERAL)];
+        [menu addItem:tasks_command_flag_item(@"mark-done", NO, TASKS_FLAG_SEVERAL)];
         [menu addItem:NSMenuItem.separatorItem];
-        [menu addItem:tasks_command_flag_item(@"set-priority", YES, YES)];
-        [menu addItem:tasks_command_flag_item(@"set-priority", NO, YES)];
+        [menu addItem:tasks_command_flag_item(@"set-priority", YES, TASKS_FLAG_SEVERAL)];
+        [menu addItem:tasks_command_flag_item(@"set-priority", NO, TASKS_FLAG_SEVERAL)];
     }
     [menu addItem:NSMenuItem.separatorItem];
 
@@ -1232,7 +1235,9 @@ clear_completed
  *   ident   — "mark-done" or "set-priority"
  *   on      — the direction.  For mark-done: YES is Done, NO is In Progress
  *             (the checkbox's two verbs — a task that was ticked has been
- *             worked on, so it does not go back to New)
+ *             worked on, so it does not go back to New).  Done on a task
+ *             that repeats completes its iteration (task_db_task_set_status,
+ *             recur.h), and the message says so when that is all it did.
  */
 - (void)
 set_flag:(NSString *)ident on:(BOOL)on
@@ -1240,11 +1245,17 @@ set_flag:(NSString *)ident on:(BOOL)on
     BOOL done = [ident isEqualToString:@"mark-done"];
     NSArray<NSNumber *> *ids    = [self selected_task_ids];
     unsigned long        failed = 0;
+    unsigned long        iterations = 0;
 
     for (NSNumber *task_id in ids) {
         int64_t  id = task_id.longLongValue;
         gboolean ok;
         if (done) {
+            if (on) {
+                Task *task = task_db_task_get(self.app->db, id);
+                if (task != NULL && task->recur_interval > 0) iterations++;
+                task_free(task);
+            }
             ok = task_db_task_set_status(self.app->db, id,
                                          on ? TASK_STATUS_DONE : TASK_STATUS_IN_PROGRESS);
         } else {
@@ -1260,6 +1271,8 @@ set_flag:(NSString *)ident on:(BOOL)on
         gchar *what = g_strdup_printf("The change to %lu task%s", failed, plural(failed));
         task_app_write_failed(self.app, what);
         g_free(what);
+    } else if (done && iterations == count) {
+        task_app_status(self.app, "Completed an iteration of %lu task%s", count, plural(count));
     } else if (done) {
         task_app_status(self.app, "Marked %lu task%s %s", count, plural(count),
                         on ? "complete" : "incomplete");
@@ -1849,6 +1862,36 @@ validate_selected(id target, id item, SharedCommandState *state)
 }
 
 /*
+ * validate_mark_done — validate_selected, and the main menu's Mark Complete
+ * reads Complete Iteration while the one task selected repeats (recur.h):
+ * the item's title says what a click will do.
+ *
+ * Inputs:
+ *   target — the window
+ *   item   — the item; its parameter is the direction
+ *   state  — the command's look
+ *
+ * Output: whether the command may run.
+ */
+static BOOL
+validate_mark_done(id target, id item, SharedCommandState *state)
+{
+    TasksLibraryWindow  *window = target;
+    NSArray<NSNumber *> *ids    = [window selected_task_ids];
+    BOOL                 on     = [shared_command_param(item) boolValue];
+
+    if (ids.count == 1 && on) {
+        Task *task = task_db_task_get(window.app->db, ids[0].longLongValue);
+        if (task != NULL && task->recur_interval > 0) {
+            shared_command_state_set(state,
+                tasks_command_flag_title(@"mark-done", YES, TASKS_FLAG_RECURRING), nil, NO);
+        }
+        task_free(task);
+    }
+    return ids.count > 0;
+}
+
+/*
  * run_clear_completed — Clear Completed Tasks: the selected tag's.
  *
  * Inputs:
@@ -2194,7 +2237,8 @@ shell_commands(size_t *n)
         { @"toggle-day-planner",   run_toggle_day_planner,   validate_toggle_day_planner   },
         { @"toggle-compact",       run_toggle_compact,       validate_toggle_compact       },
         { @"toggle-pane",          run_toggle_pane,          validate_toggle_pane          },
-        { @"mark-done",            run_set_flag,             validate_selected             },
+        { @"mark-done",            run_set_flag,             validate_mark_done            },
+
         { @"set-priority",         run_set_flag,             validate_selected             },
         { @"add-tag",              run_add_tag,              validate_selected             },
     };

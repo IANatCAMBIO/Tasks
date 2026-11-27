@@ -1,7 +1,8 @@
 /*
  * app_test.c — the event bus (src/task_app.h), the due-date tint and
  * the 3-Day Forecast (src/task_dates.h, src/core_views.h) and the worker scheduler running under the main-loop
- * service (src/task_worker.h, src/recur.h).
+ * service (src/task_worker.h), and completing a repeating task's iteration
+ * (src/recur.h).
  */
 
 #include "fixture.h"
@@ -328,51 +329,87 @@ test_overdue_range(TaskApp *app)
 }
 
 /*
- * test_recurrence_timer — the recurrence pass, armed by the scheduler, is
- * woken by a main-loop timer: a Done task whose next occurrence is a second
- * away is reopened without anything calling the pass again.
+ * test_recurrence_complete — a repeating task is never Done: asking for Done
+ * completes one iteration (logged, the due date moved on, In Progress), a
+ * Done left by another writer is completed by the reconcile, the task
+ * carries the Recurring tag while it repeats, and switching the repeat off
+ * lets it be Done again and takes the tag off.
  *
  * Inputs:
  *   app — the context
  */
 static void
-test_recurrence_timer(TaskApp *app)
+test_recurrence_complete(TaskApp *app)
 {
-    gint64 id   = task_db_task_create(app->db, 0, "Every minute", "Repeats");
-    gint64 now  = (gint64)time(NULL);
+    gint64 id    = task_db_task_create(app->db, 0, "Daily", "Repeats");
+    gint64 today = 0, hi = 0;
+    task_day_bounds(0, &today, &hi);
 
     Task *t     = task_db_task_get(app->db, id);
     Task  after = *t;
-    after.status         = TASK_STATUS_DONE;
+    after.due            = today;
+    after.due_time       = 9 * 60;
     after.recur_interval = 1;
-    after.recur_unit     = TASK_RECUR_MINUTE;
-    after.recur_lead     = 0;
+    after.recur_unit     = TASK_RECUR_DAY;
+    after.recur_time     = 9 * 60;
     task_db_task_update(app->db, t, &after);
     task_free(t);
-    task_db_task_recur_set_next(app->db, id, now + 1);
 
-    task_recur_init(app);
-    task_worker_arm_all(app, shared_db_file(app->db->shared));     /* runs one pass, arms the timer */
+    TaskTag *tag = task_db_tag_find(app->db, SHARED_DB_RECUR_TAG_NAME);
+    check(tag != NULL && strcmp(tag->emoji, SHARED_DB_RECUR_TAG_EMOJI) == 0,
+          "recurrence: a repeating task brings the Recurring tag, with its emoji");
+    task_tag_free(tag);
+    GPtrArray *tags = task_db_task_tags(app->db, id);
+    check(tags->len == 2, "recurrence: the task carries its own tag and Recurring");
+    task_ptr_array_free_tags(tags);
 
+    check(task_db_task_set_status(app->db, id, TASK_STATUS_DONE),
+          "recurrence: Done on a repeating task is written");
     t = task_db_task_get(app->db, id);
-    check(t->status == TASK_STATUS_DONE, "recurrence: not yet due at arming");
+    check(t->status == TASK_STATUS_IN_PROGRESS,
+          "recurrence: ... as In Progress, never Done");
+    check(t->due > today, "recurrence: ... with the due date moved to the next iteration");
+    check(t->due_time == 9 * 60, "recurrence: ... at the schedule's time");
+    check(t->completed_at > 0, "recurrence: ... stamping the completion");
+    GPtrArray *log = task_db_task_completions(app->db, id);
+    check(log->len == 1 &&
+          ((const TaskCompletion *)g_ptr_array_index(log, 0))->occurrence == today + 9 * 3600,
+          "recurrence: one completed iteration is logged, for the due moment it was for");
+    task_ptr_array_free_completions(log);
+    gint64 due_after_one = t->due;
     task_free(t);
 
-    for (int i = 0; i < 40; i++) {
-        check_spin(0.1);
-        t = task_db_task_get(app->db, id);
-        gboolean reopened = t->status == TASK_STATUS_NEW;
-        task_free(t);
-        if (reopened) break;
-    }
+    /* Another writer (Notes) strikes the line: status Done, completed_at
+     * stamped.  The reconcile completes that iteration as of that stamp. */
+    gchar *sql = g_strdup_printf("UPDATE tasks SET status = %d, completed_at = 4242 WHERE id = %lld",
+                                 (int)TASK_STATUS_DONE, (long long)id);
+    sqlite3_exec(shared_db_handle(app->db->shared), sql, NULL, NULL, NULL);
+    g_free(sql);
+    check(task_recur_reconcile(app) == 1, "reconcile: one task left Done by another writer");
     t = task_db_task_get(app->db, id);
-    check(t->status == TASK_STATUS_NEW, "recurrence: the deadline timer fired and reopened the task");
-    check(t->recur_next > now + 1, "recurrence: the next occurrence moved on");
-    task_free(t);
+    check(t->status == TASK_STATUS_IN_PROGRESS && t->due > due_after_one,
+          "reconcile: it is In Progress again, a further iteration on");
+    log = task_db_task_completions(app->db, id);
+    check(log->len == 2 &&
+          ((const TaskCompletion *)g_ptr_array_index(log, 0))->completed_at == 4242,
+          "reconcile: the iteration is logged as of the other writer's stamp, newest first");
+    task_ptr_array_free_completions(log);
+    check(task_recur_reconcile(app) == 0, "reconcile: nothing left to do is silent");
 
-    task_worker_disarm_all();
-    check_spin(0.05);
-    check(1, "recurrence: disarmed cleanly");
+    /* The repeat switched off: an ordinary task again. */
+    after = *t;
+    after.recur_interval = 0;
+    task_db_task_update(app->db, t, &after);
+    task_free(t);
+    tags = task_db_task_tags(app->db, id);
+    check(tags->len == 1, "recurrence: switching the repeat off takes the Recurring tag off");
+    task_ptr_array_free_tags(tags);
+    check(task_db_tag_find(app->db, SHARED_DB_RECUR_TAG_NAME) == NULL,
+          "recurrence: ... and the tag goes with its last carrier");
+    task_db_task_set_status(app->db, id, TASK_STATUS_DONE);
+    t = task_db_task_get(app->db, id);
+    check(t->status == TASK_STATUS_DONE, "recurrence: a task that no longer repeats can be Done");
+    task_free(t);
 }
 
 /*
@@ -392,7 +429,7 @@ main(void)
     test_forecast_span();
     test_forecast_view(app);
     test_overdue_range(app);
-    test_recurrence_timer(app);
+    test_recurrence_complete(app);
     fixture_close(app);
     return check_result();
 }

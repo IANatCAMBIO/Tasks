@@ -159,10 +159,14 @@ int64_t *task_board_reorder(const task_board_t *board, const int64_t *moving,
  * Only cards that are on the board and whose task still exists take part.
  * Each one whose status differs from the lane is written (which stamps its
  * updated_at, and completed_at on entering Done); cards already in the
- * lane are not touched.  The new order is saved when it differs from the
+ * lane are not touched.  A repeating task dropped on Done completes an
+ * iteration instead and stays In Progress (task_db_task_set_status,
+ * recur.h).  The new order is saved when it differs from the
  * one shown, unless the lane is Done or `save_order` is false.  The
- * message — "“Title” — In Progress", or "3 tasks — Done" — reports the
- * status changes; a pure reorder says nothing.  The status changes are one
+ * message — "“Title” — In Progress", "3 tasks — Done", or "“Title” —
+ * Iteration completed" when every card dropped on Done repeats — reports
+ * the status changes; a pure reorder says nothing.  The status changes are one
+
  * transaction: when it cannot be written (another writer held the file
  * past the busy timeout) nothing moves, the order is not saved, and
  * task_app_write_failed says so and refreshes to the stored state.

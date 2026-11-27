@@ -139,10 +139,14 @@ Compared with Reminders:
 - **One database, looked after in one place** — its integrity checks and
   hourly verified backups are camb.io Database Manager's (`../cambio_db`), the
   same for Notes
+- **Recurring tasks that are never "done"** — ticking one completes an
+  iteration: it is logged in the task, and the due date moves to the next
+  occurrence. Every repeating task carries the 🔄 Recurring tag, so the
+  sidebar lists them in one place
 - **A 3-Day Forecast view**, subtasks that inherit their parent's tags,
-  recurring tasks that roll forward while the app runs, tall rows with
-  tags, subtasks and attachment counts, and a Compact Controls layout for a narrow
-  window
+  tall rows with tags, subtasks and attachment counts, and a Compact
+  Controls layout for a narrow window
+
 
 Everything in detail — the tag model, the Calendar setup, the reminder
 rules, where the data lives and the keyboard shortcuts — is in

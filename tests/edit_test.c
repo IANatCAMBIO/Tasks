@@ -1,8 +1,7 @@
 /*
  * edit_test.c — what the editor's fields mean (src/task_edit.h): typed
  * dates, times and counts read without losing a stored value to half-typed
- * text, the recurrence lead as a count and a unit, the lead following its
- * default, and the schedule controls turned into a task's recurrence.
+ * text, and the schedule controls turned into a task's recurrence.
  *
  * Dates are compared against task_due_from_ymd, so the tests hold in any
  * timezone.
@@ -193,142 +192,6 @@ test_counts(void)
 }
 
 /*
- * test_lead_units — the lead as a count and a unit, both ways.
- */
-static void
-test_lead_units(void)
-{
-    int count = -1, unit = -1;
-
-    check(task_edit_lead_minutes(30, TASK_RECUR_MINUTE) == 30, "lead: minutes");
-    check(task_edit_lead_minutes(2, TASK_RECUR_HOUR) == 120, "lead: hours");
-    check(task_edit_lead_minutes(3, TASK_RECUR_DAY) == 4320, "lead: days");
-    check(task_edit_lead_minutes(2, TASK_RECUR_WEEK) == 20160, "lead: weeks");
-    check(task_edit_lead_minutes(0, TASK_RECUR_WEEK) == 0, "lead: none");
-    check(task_edit_lead_minutes(2, TASK_RECUR_MONTH) == 2880, "lead: a unit past weeks reads as days");
-    check(task_edit_lead_minutes(2, -1) == 2880, "lead: no unit selected reads as days");
-
-    task_edit_lead_split(0, &count, &unit);
-    check(count == 0 && unit == TASK_RECUR_MINUTE, "lead split: none is 0 minutes");
-    task_edit_lead_split(-5, &count, &unit);
-    check(count == 0 && unit == TASK_RECUR_MINUTE, "lead split: a negative lead is 0 minutes");
-    task_edit_lead_split(30, &count, &unit);
-    check(count == 30 && unit == TASK_RECUR_MINUTE, "lead split: 30 minutes");
-    task_edit_lead_split(60, &count, &unit);
-    check(count == 1 && unit == TASK_RECUR_HOUR, "lead split: 60 minutes is 1 hour");
-    task_edit_lead_split(90, &count, &unit);
-    check(count == 90 && unit == TASK_RECUR_MINUTE, "lead split: 90 minutes stays minutes");
-    task_edit_lead_split(720, &count, &unit);
-    check(count == 12 && unit == TASK_RECUR_HOUR, "lead split: 12 hours");
-    task_edit_lead_split(1440, &count, &unit);
-    check(count == 1 && unit == TASK_RECUR_DAY, "lead split: 1 day");
-    task_edit_lead_split(2940, &count, &unit);
-    check(count == 49 && unit == TASK_RECUR_HOUR, "lead split: 49 hours is not 2 days");
-    task_edit_lead_split(4320, &count, &unit);
-    check(count == 3 && unit == TASK_RECUR_DAY, "lead split: 3 days");
-    task_edit_lead_split(SHARED_DB_TASK_RECUR_LEAD_DEFAULT, &count, &unit);
-    check(count == 1 && unit == TASK_RECUR_WEEK, "lead split: the one-week default");
-    task_edit_lead_split(20160, &count, &unit);
-    check(count == 2 && unit == TASK_RECUR_WEEK, "lead split: 2 weeks");
-
-    /* Every default the core can seed is shown exactly and reads back. */
-    int exact = 1;
-    for (int u = 0; u < TASK_RECUR_N_UNITS; u++) {
-        for (int every = 1; every <= 60; every++) {
-            int lead = task_recur_lead_default((TaskRecurUnit)u, every);
-            task_edit_lead_split(lead, &count, &unit);
-            if (task_edit_lead_minutes(count, unit) != lead || count > TASK_EDIT_LEAD_MAX) exact = 0;
-        }
-    }
-    check(exact, "lead split: every default lead round-trips within the count's range");
-}
-
-/*
- * test_lead_follow — the lead keeps to its default until the user picks one.
- */
-static void
-test_lead_follow(void)
-{
-    task_edit_form_t form = { .repeat = true, .every = 1, .unit = TASK_RECUR_DAY,
-                              .lead_count = 0, .lead_unit = TASK_RECUR_MINUTE };
-    int seen_every = 0, seen_unit = TASK_RECUR_DAY, lead = -1;
-
-    /* Repeat is switched on: the default for "every day" (12 hours). */
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 720,
-          "follow: a schedule switched on takes the default lead");
-    check(seen_every == 1 && seen_unit == TASK_RECUR_DAY, "follow: ... and remembers the period");
-    task_edit_lead_split(lead, &form.lead_count, &form.lead_unit);
-
-    lead = -1;
-    check(!task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == -1,
-          "follow: an unchanged period changes nothing");
-
-    /* Day -> week with the lead untouched: 3 days. */
-    form.unit = TASK_RECUR_WEEK;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 4320,
-          "follow: an untouched lead moves to the new period's default");
-    task_edit_lead_split(lead, &form.lead_count, &form.lead_unit);
-
-    /* Every 1 week -> every 4 weeks: the default is capped at one week. */
-    form.every = 4;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) &&
-          lead == SHARED_DB_TASK_RECUR_LEAD_DEFAULT,
-          "follow: ... and to the one-week ceiling for a long period");
-    task_edit_lead_split(lead, &form.lead_count, &form.lead_unit);
-
-    /* The user picks 2 days, then changes the period: theirs is kept. */
-    form.lead_count = 2;
-    form.lead_unit  = TASK_RECUR_DAY;
-    form.unit       = TASK_RECUR_MONTH;
-    lead = -1;
-    check(!task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == -1,
-          "follow: a lead the user chose is left alone");
-    check(seen_every == 4 && seen_unit == TASK_RECUR_MONTH,
-          "follow: ... but the period is still remembered");
-
-    /* A chosen lead that happens to equal the default follows again. */
-    form.lead_count = 1;
-    form.lead_unit  = TASK_RECUR_WEEK;
-    form.unit       = TASK_RECUR_HOUR;
-    form.every      = 1;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 30,
-          "follow: a lead equal to the old default counts as untouched");
-    task_edit_lead_split(lead, &form.lead_count, &form.lead_unit);
-
-    /* Every minute: half a minute rounds down to no lead at all. */
-    form.unit = TASK_RECUR_MINUTE;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 0,
-          "follow: a per-minute repeat has no lead");
-    task_edit_lead_split(lead, &form.lead_count, &form.lead_unit);
-
-    /* Switched off: the interval reads 0, and an untouched lead goes too. */
-    form.repeat = false;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 0 &&
-          seen_every == 0, "follow: switching repeat off is a period change to 'none'");
-
-    /* A chosen lead survives switching off, and is replaced on switching
-     * on again: a new schedule always starts from its default. */
-    form.unit       = TASK_RECUR_DAY;
-    seen_every      = 1;
-    seen_unit       = TASK_RECUR_DAY;
-    form.lead_count = 5;
-    form.lead_unit  = TASK_RECUR_HOUR;
-    lead            = -1;
-    check(!task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == -1,
-          "follow: a chosen lead is kept while repeat is switched off");
-    form.repeat = true;
-    check(task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead) && lead == 720,
-          "follow: ... and switching on again starts from the default");
-
-    /* A unit control with nothing selected reads as days. */
-    form.unit  = -1;
-    seen_every = 1;
-    seen_unit  = TASK_RECUR_DAY;
-    check(!task_edit_lead_follow(&seen_every, &seen_unit, &form, &lead),
-          "follow: an out-of-range unit reads as days");
-}
-
-/*
  * test_apply — the form into a task to be saved.
  */
 static void
@@ -341,16 +204,18 @@ test_apply(void)
         .due_text = "2026-10-04", .due_time_text = "14:30",
         .repeat = true, .every = 2, .unit = TASK_RECUR_WEEK,
         .recur_start_text = "2026-11-02", .recur_time_text = "09:00",
-        .lead_count = 3, .lead_unit = TASK_RECUR_DAY,
     };
 
-    t.recur_next = 777;
+    t.status = TASK_STATUS_DONE;
     task_edit_apply(&form, &t);
     check(t.due == oct4 && t.due_time == 870, "apply: the due date and time");
     check(t.recur_interval == 2 && t.recur_unit == TASK_RECUR_WEEK, "apply: every 2 weeks");
     check(t.recur_start == nov2 && t.recur_time == 540, "apply: starting Nov 2 at 09:00");
-    check(t.recur_lead == 4320, "apply: a 3-day lead in minutes");
-    check(t.recur_next == 777, "apply: recur_next is not touched");
+    check(t.status == TASK_STATUS_IN_PROGRESS,
+          "apply: a Done task made repeating is In Progress — a repeat is never Done");
+    t.status = TASK_STATUS_NEW;
+    task_edit_apply(&form, &t);
+    check(t.status == TASK_STATUS_NEW, "apply: a New repeating task stays New");
 
     /* Half-typed text everywhere: the stored values stand. */
     form.due_text         = "2026-1";
@@ -376,19 +241,18 @@ test_apply(void)
     check(t.recur_start == 0, "apply: an empty start field clears the anchor");
 
     /* Repeat off: interval 0 whatever the count says; the rest is kept so
-     * that switching back on finds it. */
+     * that switching back on finds it, and Done is allowed again. */
     form.repeat = false;
+    t.status    = TASK_STATUS_DONE;
     task_edit_apply(&form, &t);
     check(t.recur_interval == 0, "apply: repeat off stores interval 0");
-    check(t.recur_unit == TASK_RECUR_WEEK && t.recur_lead == 4320,
-          "apply: ... and keeps the unit and lead");
+    check(t.recur_unit == TASK_RECUR_WEEK, "apply: ... and keeps the unit");
+    check(t.status == TASK_STATUS_DONE, "apply: a task that no longer repeats may be Done");
 
-    form.repeat    = true;
-    form.unit      = TASK_RECUR_N_UNITS;
-    form.lead_unit = TASK_EDIT_LEAD_N_UNITS;
+    form.repeat = true;
+    form.unit   = TASK_RECUR_N_UNITS;
     task_edit_apply(&form, &t);
     check(t.recur_unit == TASK_RECUR_DAY, "apply: an out-of-range unit reads as days");
-    check(t.recur_lead == 3 * 1440, "apply: an out-of-range lead unit reads as days");
 }
 
 /*
@@ -505,14 +369,13 @@ test_schedule(void)
         .due_text = "bogus", .due_time_text = "08:00",
         .repeat = true, .every = 1, .unit = TASK_RECUR_DAY,
         .recur_start_text = "2026-01-01", .recur_time_text = "09:00",
-        .lead_count = 12, .lead_unit = TASK_RECUR_HOUR,
     };
 
-    Task t = task_edit_schedule(&form, 4242);
+    Task t = task_edit_schedule(&form);
     check(t.due == 0, "schedule: an unreadable due date is no date");
+    check(t.due_time == 8 * 60, "schedule: the due time as typed");
     check(t.recur_interval == 1 && t.recur_unit == TASK_RECUR_DAY && t.recur_start == jan1 &&
-          t.recur_time == 540 && t.recur_lead == 720, "schedule: the controls as recur fields");
-    check(t.recur_next == 4242, "schedule: carries the next occurrence it was given");
+          t.recur_time == 540, "schedule: the controls as recur fields");
     check(t.title == NULL && t.notes == NULL && t.id == 0, "schedule: nothing else is set");
 
     /* A past start steps forward to the first occurrence after now. */
@@ -560,13 +423,26 @@ test_schedule(void)
     form.repeat = false;
     check(task_edit_reseed(&form, jan10 + noon) == 0, "reseed: repeat off has no next occurrence");
 
-    /* The summary the editor shows is built from the same schedule. */
+    /* The summary the editor shows is built from the same schedule: with
+     * no due date it names the occurrence the schedule will give the task;
+     * with one, that due moment. */
     form.repeat          = true;
     form.recur_time_text = "09:00";
-    t = task_edit_schedule(&form, task_edit_reseed(&form, jan10 + noon));
+    t = task_edit_schedule(&form);
     gchar *summary = task_recur_describe(&t, jan10 + noon);
-    check(strstr(summary, "09:00") != NULL && strstr(summary, "Jan 11, 2026") != NULL,
-          "schedule: the summary names the time and the next occurrence");
+    check(strstr(summary, "09:00") != NULL && strstr(summary, "First due 1/11/26") != NULL,
+          "schedule: the summary names the time and the first occurrence");
+    g_free(summary);
+    form.due_text      = "2026-01-20";
+    form.due_time_text = "09:00";
+    t = task_edit_schedule(&form);
+    summary = task_recur_describe(&t, jan10 + noon);
+    check(strstr(summary, "Due 1/20/26 at 9:00 AM") != NULL,
+          "schedule: with a due date the summary names it as the next iteration");
+    g_free(summary);
+    t.recur_interval = 0;
+    summary = task_recur_describe(&t, jan10 + noon);
+    check(strcmp(summary, "Does not repeat.") == 0, "schedule: no repeat says so");
     g_free(summary);
 }
 
@@ -582,8 +458,6 @@ main(void)
     test_dates();
     test_times();
     test_counts();
-    test_lead_units();
-    test_lead_follow();
     test_apply();
     test_session();
     test_schedule();

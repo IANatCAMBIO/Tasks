@@ -117,12 +117,13 @@ test_stamps(TaskApp *app)
     t->updated_at = 1000;
 
     Task local = *t;
-    local.priority   = TRUE;
-    local.recur_next = 12345;
+    local.priority           = TRUE;
+    local.scheduled_duration = 45;
     task_db_task_update(app->db, t, &local);
     Task *after = task_db_task_get(app->db, id);
-    check(after->priority && after->recur_next == 12345 && after->updated_at == 1000,
+    check(after->priority && after->scheduled_duration == 45 && after->updated_at == 1000,
           "stamps: a local-only change does not stamp updated_at");
+
     task_free(after);
 
     Task synced = local;

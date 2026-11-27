@@ -4,7 +4,9 @@ The full reference for Tasks. See [README.md](README.md) to install it and
 [BUILD.md](BUILD.md) to build it.
 
 - [Tags](#tags)
+- [Recurring tasks](#recurring-tasks)
 - [The day planner and Calendar](#the-day-planner-and-calendar)
+
 - [Reminders](#reminders)
 - [Where the data lives](#where-the-data-lives)
 - [Working with Notes](#working-with-notes)
@@ -78,7 +80,8 @@ Task**, **Delete**, **Mark Complete**, **High Priority**, **Add Tag ▸**
 and **Clear Completed**. **Show / Hide Completed** filters them out of the
 pane, **Hide / Show Sidebar** (⌃⌘S) and **Hide / Show Favorites Bar** give
 the task pane the window, and **Kanban View / List View** (⇧⌘K) switches
-between the two. Recurring tasks roll forward while the app runs.
+between the two. On a task that repeats, **Mark Complete** reads
+**Complete Iteration** (see [Recurring tasks](#recurring-tasks)).
 
 View → **Compact Controls** shrinks the window to its own remembered size
 and hides the toolbar and the Favorites bar; New Task, Delete and a
@@ -99,6 +102,47 @@ one off in the editor still promotes the parent to In Progress. Note that
 a subtask comes due on its own: with the rows hidden, a subtask due
 tomorrow whose parent has no due date is not listed in the 3-Day Forecast
 at all.
+
+## Recurring tasks
+
+A task repeats when **Repeat this task** is on in the Recurrence section
+of its editor (under Advanced). The schedule is **Repeat every N**
+minutes, hours, days, weeks, months or years, anchored on **Starting**
+*date* at *time* — the "Monday at 9:00 AM" of "every Monday at 9:00 AM".
+Leave the start empty to anchor on the task's own due date; a start in the
+future is the first occurrence, not a week after it.
+
+**A repeating task is never Done.** Its due date is the *next iteration*:
+switching the repeat on, or editing the schedule, sets the due date and
+time to the first occurrence, and from then on
+
+- **completing the task** — the ✓ checkbox, **Complete Iteration** in the
+  task's context menu or the Edit menu (where Mark Complete would be), the
+  editor's status pop-up (its third item reads Complete Iteration), a drop
+  on the Kanban board's Done column, or the Reminders panel's button —
+  **completes one iteration**: the moment is logged, the status becomes
+  In Progress and the due date moves to the next occurrence still ahead.
+  A task completed weeks late lands on the next occurrence, not on the
+  ones it missed; one completed early still moves one repeat on.
+- the task is **New** until its first iteration is completed and **In
+  Progress** from then on. The Completion Date column shows the last
+  iteration.
+- the editor's Recurrence section lists every **completed iteration**,
+  newest first, with the due date each one was completed for.
+- nothing happens on a timer: a task that is not completed simply comes
+  due, and stays overdue, until you complete the iteration.
+- every repeating task carries the **🔄 Recurring** tag automatically, so
+  the sidebar has a Recurring list for free. The tag cannot be taken off
+  while the task repeats.
+
+You can still move a single iteration by editing the due date or time
+directly; the next completion steps on from there. Switching **Repeat this
+task** off leaves the task where it is, removes the Recurring tag, and
+lets it be marked Done like any other task.
+
+A task struck through in Notes (it is the same task) is Done to Notes;
+Tasks completes that iteration at its next launch or refresh and moves the
+due date on, so the line comes back unstruck with the new date.
 
 ## The day planner and Calendar
 
@@ -140,7 +184,8 @@ The panel lists every pending reminder and its title counts them: **Tasks
 - 3 Reminders**. Select one to see it in the blue area at the top,
 double-click it to open its task, and use **Snooze** to be reminded again
 in 5 minutes to 2 hours, **Dismiss** to let it go, or **Mark Complete** to
-finish the task from the panel.
+finish the task from the panel — **Complete Iteration**, for a task that
+repeats.
 
 A task that is still not done is reminded again at 8:00 AM the next
 morning, and goes on being reminded while it stays overdue. Those repeats
@@ -238,7 +283,8 @@ What a pass takes, and what it leaves:
 |---|---|
 | A completed top-level task older than the cutoff | deleted, with its subtasks |
 | A completed **subtask** of a task still being worked on | kept — a family goes whole or not at all |
-| A **recurring** task sitting completed between occurrences | kept — it comes back round, so it is not finished work |
+| A **recurring** task | kept — it is never completed, only its iterations are; one left Done by another app is completed by Tasks instead |
+
 | A completed task **tagged, pinned or attached** | deleted like any other; its attachments are links, so the files themselves are untouched |
 | A completed task with a **day-planner session** | deleted; the calendar event it made is deleted with it on the next sync pass |
 | A tag whose last task a pass removes | removed with it, as everywhere else in the app |

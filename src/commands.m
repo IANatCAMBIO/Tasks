@@ -66,20 +66,23 @@ static const shared_command_t commands[] = {
 };
 #define COMMAND_COUNT (sizeof(commands) / sizeof(commands[0]))
 
-/* The other three titles of a flag command.  Its first — setting the flag
- * on one task — is the command table's title. */
+/* The other titles of a flag command.  Its first — setting the flag on one
+ * task — is the command table's title. */
 typedef struct {
     NSString * __unsafe_unretained ident;
     NSString * __unsafe_unretained off;         /* clear it on one task      */
     NSString * __unsafe_unretained on_all;      /* set it on several         */
     NSString * __unsafe_unretained off_all;     /* clear it on several       */
+    NSString * __unsafe_unretained on_recurring; /* set it on a task that
+                                                  * repeats; nil when that
+                                                  * reads as for one task  */
 } flag_titles_t;
 
 static const flag_titles_t flag_titles[] = {
     { @"mark-done",    @"Mark Incomplete",
-      @"Mark All Complete",    @"Mark All Incomplete" },
+      @"Mark All Complete",    @"Mark All Incomplete", @"Complete Iteration" },
     { @"set-priority", @"Clear High Priority",
-      @"Set All High Priority", @"Clear All High Priority" },
+      @"Set All High Priority", @"Clear All High Priority", nil },
 };
 #define FLAG_COUNT (sizeof(flag_titles) / sizeof(flag_titles[0]))
 
@@ -93,22 +96,38 @@ tasks_commands_install(void)
 }
 
 /*
- * tasks_command_flag_item — a menu item for one direction of a flag.
+ * tasks_command_flag_title — the title of one direction of a flag.
  * Inputs/output are documented in commands.h.
  */
-NSMenuItem *
-tasks_command_flag_item(NSString *ident, BOOL on, BOOL several)
+NSString *
+tasks_command_flag_title(NSString *ident, BOOL on, tasks_flag_wording_t wording)
 {
-    NSMenuItem *item = shared_command_menu_item(ident, @(on));
+    NSString *title = shared_command_find(ident)->title;
 
     for (size_t i = 0; i < FLAG_COUNT; i++) {
         const flag_titles_t *titles = &flag_titles[i];
         if (![titles->ident isEqualToString:ident]) continue;
-        if (several) {
-            item.title = on ? titles->on_all : titles->off_all;
+        if (wording == TASKS_FLAG_SEVERAL) {
+            title = on ? titles->on_all : titles->off_all;
         } else if (!on) {
-            item.title = titles->off;
+            title = titles->off;
+        } else if (wording == TASKS_FLAG_RECURRING && titles->on_recurring != nil) {
+            title = titles->on_recurring;
         }
     }
+    return title;
+}
+
+/*
+ * tasks_command_flag_item — a menu item for one direction of a flag.
+ * Inputs/output are documented in commands.h.
+ */
+NSMenuItem *
+tasks_command_flag_item(NSString *ident, BOOL on, tasks_flag_wording_t wording)
+{
+    NSMenuItem *item = shared_command_menu_item(ident, @(on));
+
+    item.title = tasks_command_flag_title(ident, on, wording);
     return item;
 }
+

@@ -2,32 +2,38 @@
  * recur.h — recurring tasks for Tasks
  *
  * A recurring task is an ORDINARY task that carries a schedule (the
- * recur_* columns on the row).  There is no second row type,
- * no template, and no generated series: the same task comes back round.
- * That is the whole design, and it is what makes recurrence compose with
- * everything else for free — a recurring task has notes, subtasks,
- * attachments, a pin, a priority and a place in a list like any other, and
- * both integrations see nothing but the due date and status it ends up
- * with.
+ * recur_* columns on the row).  There is no second row type, no template,
+ * and no generated series: the same task comes back round.  That is the
+ * whole design, and it is what makes recurrence compose with everything
+ * else for free — a recurring task has notes, subtasks, attachments, a
+ * priority and a place in a list like any other, and Notes sees nothing
+ * but the due date and status it ends up with.
  *
- * THE RULE, in one sentence: a set interval BEFORE each occurrence, a
- * task that has been COMPLETED is reset to New, and its due date is moved
- * to that occurrence.
+ * THE RULE, in one sentence: a recurring task is NEVER DONE — completing
+ * it completes ONE ITERATION, which is logged, and its due date moves to
+ * the next occurrence.
  *
  * Spelled out:
  *
  *   - `recur_interval` + `recur_unit` say how often ("every 2 weeks").
  *     0 interval means the task does not recur at all, which is every
  *     task until someone says otherwise.
- *   - `recur_start` is the DAY the schedule is anchored on, as a
- *     unix local midnight — the "Monday" half of "every Monday at
- *     9:00 AM".  It is a DATE and never a time: the time of day is
- *     `recur_time`, and the editor shows the two side by side as one
- *     phrase ("Starting <date> at <time>").  0 means
- *     unset, and the anchor then falls back to the task's due date and
- *     finally to today.  A start in the FUTURE is honored as the first
- *     occurrence, so "every Monday starting the 7th" first fires on the
- *     7th rather than a week later.
+ *   - The task's DUE DATE AND TIME (tasks.due, tasks.due_time) are the
+ *     next iteration.  Nothing else records it: the old recur_next stamp
+ *     and the roll-forward pass that moved the due date towards it are
+ *     gone (schema 206), because the due date IS where the schedule
+ *     lands next.  Switching recurrence on, or editing the schedule,
+ *     seeds the due date with the first occurrence (task_recur_seed, from
+ *     the editor); the user may still move one iteration by editing the
+ *     due date directly.
+ *   - `recur_start` is the DAY the schedule is anchored on, as a unix
+ *     local midnight — the "Monday" half of "every Monday at 9:00 AM".
+ *     It is a DATE and never a time: the time of day is `recur_time`, and
+ *     the editor shows the two side by side as one phrase ("Starting
+ *     <date> at <time>").  0 means unset, and the anchor then falls back
+ *     to the task's due date and finally to today.  A start in the FUTURE
+ *     is honored as the first occurrence, so "every Monday starting the
+ *     7th" first fires on the 7th rather than a week later.
  *   - `recur_time` is the ANCHOR'S TIME OF DAY, in minutes past local
  *     midnight, default 08:00 — the "9:00 AM" half of the sentence whose
  *     other half is `recur_start`.  It reaches every unit, by two routes
@@ -35,78 +41,56 @@
  *     time each occurrence lands on (recur_step re-applies it), and for
  *     the MINUTE and HOUR units it phase-locks the stride, so "starting
  *     at 09:00, every 3 hours" means 9, 12, 3 rather than three hours
- *     from whenever the task happened to be saved.  It used to be read
- *     for the dated units alone; the editor greyed it out for the other
- *     two, which is what left "every 3 hours" unable to say when it
- *     started.
- *   - `recur_lead` is how long before the occurrence the reset happens,
- *     in minutes.  A new schedule is seeded with
- *     task_recur_lead_default — one week, or half the period when that
- *     is shorter — and whatever is stored is then CLAMPED to shorter than
- *     the period (task_recur_lead_seconds), because a lead as long as the
- *     period would put the task permanently inside its own lead window
- *     and the schedule would run away from the calendar.
- *   - `recur_next` is the unix time of the next occurrence.  It is
- *     bookkeeping, not a setting: 0 means "not computed yet" and the pass
- *     seeds it.  The user never sees the field, only the sentence the
- *     editor builds from it (task_recur_describe).
+ *     from whenever the task happened to be saved.
  *
- * A task that is NOT complete when its occurrence comes round keeps its
- * status — the due date still rolls forward, but New stays New and In
- * Progress stays In Progress.  Only Done is reset, because only Done is
- * the state that would otherwise hide the task from the user for good.
+ * COMPLETING AN ITERATION (task_recur_complete) is what every "mark it
+ * done" gesture means on a recurring task — the list's checkbox, the
+ * context menu's Complete Iteration, the editor's status pop-up, a drop
+ * on the board's Done lane, the Reminders panel's button — and it is ONE
+ * write (task_db_task_recur_complete): a task_completion row saying when
+ * and for which occurrence, completed_at stamped, the status set to In
+ * Progress, and the due date moved to the first occurrence AFTER the one
+ * just completed that is still ahead of now (task_recur_next_after).
+ * Occurrences are SKIPPED, never replayed: a daily task completed after
+ * a month away owes one completion and lands on tomorrow, not thirty.  A
+ * recurring task is New until its first iteration is completed and In
+ * Progress from then on; it can be Done only once its recurrence is
+ * switched off (task_edit_apply holds that rule for the editor, and
+ * task_db_task_set_status folds Done into a completion for every other
+ * writer in this app).
  *
- * ONE PASS OVER ALL OF THEM, ARMED FOR THE NEXT DEADLINE.  Two decisions,
- * and they answer different objections:
+ * Notes and scripts know none of this: Notes strikes a line by writing
+ * status Done, as it always has.  The RECONCILE (task_recur_reconcile)
+ * is how such a write becomes an iteration: every live recurring task
+ * sitting at Done has that iteration completed, stamped with the
+ * completed_at the other writer left.  It runs at launch (and whenever
+ * the database is re-armed, through the shared scheduler, task_worker.h)
+ * and on every full refresh, which is where an outside change arrives
+ * (task_app_check_outside) — registered FIRST among the listeners, in
+ * start_config before any window exists, so every pane that refreshes
+ * after it reads the reconciled row.  It is one query over a handful of
+ * rows and runs on the main thread against the app's own connection.
  *
- *   - A PASS rather than a timer per recurring task, because a pass is
- *     O(recurring tasks) with no state to leak, catches up correctly after
- *     the app has been closed for a week (occurrences are SKIPPED forward,
- *     not replayed one per period), and needs nothing cancelled when a
- *     task is deleted or its schedule edited.  N timers would be none of
- *     those things.
- *   - A DEADLINE rather than a fixed cadence, because a cadence has to
- *     pick one number for every schedule and gets each of them wrong at
- *     the ends.  It was 5 minutes: a per-minute repeat (reachable straight
- *     from the editor's custom row, and clamped to a zero lead) was seen
- *     five minutes late, and recur_catch_up lands on the LAST occurrence
- *     already due — so four in five simply never happened, while the
- *     editor's summary went on promising a minute nothing could keep.  At
- *     the other end an idle database woke 288 times a day to find nothing.
- *     The pass therefore ends by arming ITSELF for the earliest fire time
- *     it just computed: exact for the fast schedules, and no wakeups at
- *     all for a database with nothing recurring in it.
+ * THERE ARE NO TIMERS AND NO CONFIG KEYS.  Nothing happens to a recurring
+ * task on a schedule: it comes due, and stays due (overdue, after a
+ * while) until someone completes the iteration.  The reset lead
+ * (recur_lead) and the deadline-armed pass that honored it went with
+ * schema 206, and the Settings had nothing for recurrence since
+ * 2026-09-08.
  *
- * Arming too EARLY is free — the pass finds nothing due and re-arms — so
- * only a deadline that moved NEARER has to be wired up anywhere.  That is
- * one call, task_recur_wake_by, from the editor's save.
- *
- * The pass is registered with the shared scheduler (task_worker.h), which
- * is what makes "re-arm everything after the database moves" cover it too;
- * it declares no interval, so the scheduler installs no timer and the
- * deadline is the only clock.  Unlike the sync engines it runs ON THE MAIN
- * THREAD against the app's own connection: it is a handful of statements
- * over one small query with no network and no process spawn, so a thread
- * plus a second connection would buy latency nobody can perceive and cost
- * the marshalling every one of those brings.  It is INITIAL_ALWAYS,
- * because occurrences that came due while the app was closed have to be
- * applied at launch — which is also what puts the first deadline up.
- *
- * THERE ARE NO CONFIG KEYS, and no Settings section (2026-09-08).  A
- * schedule set on a task IS the request to act on it, so a switch beside
- * that could only ever leave a repeat set in the editor doing nothing,
- * with nothing on the task to say why.  What made a master switch look
- * necessary was the cost of a background timer running for nothing, and
- * the deadline arming removed it: a database with nothing recurring arms
- * NO timer at all and the whole feature is one query at launch.  Both
- * keys are gone — recur_enabled and recur_check_min — and a stale one
- * left in an ini is inert.
+ * THE TAG.  Every recurring task carries the tag SHARED_DB_RECUR_TAG_NAME
+ * ("Recurring", with its emoji), given and taken away by the shared
+ * schema's triggers as recur_interval changes (shared_db.c), so it holds
+ * for every writer and needs no code here; the editor only declines to
+ * take it off a task that still recurs.
  * =========================================================================== */
 
 #ifndef TASK_RECUR_H
 #define TASK_RECUR_H
 
-#include "task_app.h"
+#include "db.h"
+
+struct TaskApp;
 
 /* task_recur_unit_label() — the user-facing plural of a unit ("minutes",
  * "hours", …), for the editor's unit combos.  Static string; out-of-range
@@ -115,58 +99,9 @@
  * There are no PRESETS.  "Hourly / Daily / Weekly / Every 2 weeks /
  * Monthly / Custom…" was a combo in front of this until 2026-09-08, and
  * every one of those rows was nothing but a named (interval, unit) pair
- * that the "Every N units" row underneath could say directly — so the
- * combo's only real job was deciding whether that row was allowed to
- * appear at all.  Every schedule is now written the one way, and the
- * enum, the table and task_recur_preset_{label,spec,of} are gone with it.
+ * that the "Every N units" row underneath could say directly.
  * ------------------------------------------------------------------------- */
 const gchar *task_recur_unit_label(TaskRecurUnit unit);
-
-/* ---------------------------------------------------------------------------
- * task_recur_period_seconds() — how long one repeat lasts, approximately.
- *
- * Months and years are taken as 30 and 365 days.  That is honest for the
- * ONE thing this is for — clamping the lead so it cannot swallow a whole
- * period (task_recur_lead_seconds) — and is never used to compute a date:
- * every actual occurrence goes through task_recur_advance, which does real
- * calendar arithmetic with GDateTime.
- *
- * Returns 0 for a non-recurring spec (interval <= 0).
- * ------------------------------------------------------------------------- */
-gint64 task_recur_period_seconds(TaskRecurUnit unit, gint interval);
-
-/* ---------------------------------------------------------------------------
- * task_recur_lead_default() — the lead to seed a NEW schedule with, in
- * minutes: SHARED_DB_TASK_RECUR_LEAD_DEFAULT (one week), or HALF the repeat period
- * when that is shorter.
- *
- * A flat week is meaningless at the fast end — it is longer than an hourly
- * schedule's whole period, and the clamp below would cut it to one minute
- * short of the period, which is the runaway case that clamp exists to
- * stop.  Half a period instead, ROUNDED DOWN to a whole number of weeks,
- * days, hours or minutes so the editor can say it in one of the four units
- * its combo offers: 3 days for a weekly repeat (half is 3.5, which reads
- * as "84 hours"), 12 hours for a daily one, 30 minutes for an hourly one,
- * 0 for a per-minute one (the column stores minutes and half of one is
- * less than that).  Rounding only ever shortens, so it can never reach the
- * clamp and the two rules cannot disagree.
- *
- * Returns 0 for a spec that does not recur (interval <= 0).  This is a
- * DEFAULT and nothing enforces it: a lead the user typed is theirs, and
- * the editor only re-seeds one it put there itself.
- * ------------------------------------------------------------------------- */
-gint task_recur_lead_default(TaskRecurUnit unit, gint interval);
-
-/* ---------------------------------------------------------------------------
- * task_recur_lead_seconds() — `t`'s reset lead in seconds, CLAMPED.
- *
- * The clamp is the load-bearing part: an hourly task with the default
- * five-day lead would otherwise sit permanently inside its own lead
- * window, and every pass would roll it forward again.  The result is
- * therefore never more than one minute short of a full period, and never
- * negative.  Returns 0 when `t` does not recur.
- * ------------------------------------------------------------------------- */
-gint64 task_recur_lead_seconds(const Task *t);
 
 /* ---------------------------------------------------------------------------
  * task_recur_advance() — `from` plus one repeat, by the CALENDAR.
@@ -200,7 +135,8 @@ gint64 task_recur_advance(gint64 from, TaskRecurUnit unit, gint interval,
                           gint at_minute);
 
 /* ---------------------------------------------------------------------------
- * task_recur_seed() — the first occurrence AT OR AFTER `now_ts`.
+ * task_recur_seed() — the first occurrence AT OR AFTER `now_ts`: what the
+ * due date becomes when a schedule is switched on or edited.
  *
  * The anchor is `recur_start` when the user set one, else the task's
  * existing due date (so "make this weekly" keeps the weekday already
@@ -212,11 +148,46 @@ gint64 task_recur_advance(gint64 from, TaskRecurUnit unit, gint interval,
  * makes "starting next Monday" start next Monday; a past anchor is
  * stepped forward until it passes now.
  *
- * Returns 0 when `t` does not recur.  Called by the pass whenever
- * recur_next is 0, and by the editor whenever the schedule is edited —
- * one function, so the two can never seed differently.
+ * Returns 0 when `t` does not recur.  Called by the editor whenever the
+ * schedule is edited (task_edit_reseed) and by task_recur_next_after for a
+ * task that has no due date yet — one function, so the two can never seed
+ * differently.
  * ------------------------------------------------------------------------- */
 gint64 task_recur_seed(const Task *t, gint64 now_ts);
+
+/* ---------------------------------------------------------------------------
+ * task_recur_next_after() — the occurrence the task is due at once the
+ * iteration it is due at now has been completed: one repeat on from its
+ * due moment (task_due_instant of due and due_time), then further on until
+ * it is AFTER `now_ts`.
+ *
+ * Skipping is the point: a task completed late — weeks late — lands on the
+ * next occurrence still ahead, not on the one it missed.  A task completed
+ * EARLY (before its due moment) still moves one repeat on from the due
+ * moment: that iteration is the one being completed.  A task with no due
+ * date yet is seeded instead (task_recur_seed), so completing a schedule
+ * that was never given a date gives it one.
+ *
+ * Returns 0 when `t` does not recur, or when the calendar cannot advance
+ * from its due moment at all (the due date then stays where it is).
+ * ------------------------------------------------------------------------- */
+gint64 task_recur_next_after(const Task *t, gint64 now_ts);
+
+/* ---------------------------------------------------------------------------
+ * task_recur_due_of() — split an occurrence into the two columns a due
+ * date is: tasks.due (the local midnight of its day) and tasks.due_time
+ * (its minutes past that midnight).  tasks.due is DATE-ONLY (db.h), which
+ * is why one moment goes to two columns rather than one timestamp.
+ *
+ * Inputs:
+ *   ts       — the occurrence, as a unix time
+ *
+ * Outputs:
+ *   *due      — the local midnight of its day; 0 when `ts` cannot be read
+ *   *due_time — its minutes past local midnight; left alone when it cannot
+ *   returns     TRUE when both were written.
+ * ------------------------------------------------------------------------- */
+gboolean task_recur_due_of(gint64 ts, gint64 *due, gint *due_time);
 
 /* ---------------------------------------------------------------------------
  * task_recur_phrase() — the schedule in words: "Every Monday at 9:00 AM",
@@ -234,27 +205,22 @@ gchar *task_recur_phrase(const Task *t, gint64 next_ts);
 
 /* ---------------------------------------------------------------------------
  * task_recur_describe() — the editor's summary of `t`'s schedule: the
- * phrase above, a newline, then where the schedule lands next.  E.g.
+ * phrase above, a newline, then the iteration it is due at (the moment as
+ * task_schedule_when spells it).  E.g.
  *
  *   Every Monday at 9:00 AM
- *   Next Sep 7, 2026 \xe2\x80\x94 resets to New Sep 2, 2026 at 9:00 AM
+ *   Due 9/7/26 at 9:00 AM
  *
- * The "Next" stamp drops its clock time for the DATED units, because the
- * phrase on the line above has just given it; the RESET stamp always
- * carries one, since an occurrence minus the lead can land at any time of
- * day and nothing else states it.
- *
- * Built from the SAME functions the pass uses, which is the point: the
- * sentence cannot promise a date the pass would not produce.  `now_ts` is
- * passed in rather than read here so the caller can describe a schedule it
- * has not saved yet.
+ * The second line reads "First due …" for a task that has no due date
+ * yet, naming the occurrence the schedule will give it (task_recur_seed):
+ * the sentence cannot promise a date the save would not produce, since
+ * both come from the same function.  `now_ts` is passed in rather than
+ * read here so the caller can describe a schedule it has not saved yet.
  *
  * A task that does NOT recur reads "Does not repeat." rather than coming
  * back empty — the honest answer to the question this function is asked,
- * and a blank string answers nothing.  The editor does not show it (its
- * master switch says so, and the summary sits inside the body that switch
- * hides), but nothing about that is this function's business.  "" only
- * for a NULL task, or a schedule that yields no occurrence at all.
+ * and a blank string answers nothing.  "" only for a NULL task, or a
+ * schedule that yields no occurrence at all.
  *
  * Returns a new string (g_free it).  Plain text, NOT markup — the caller
  * escapes if it needs to.
@@ -262,51 +228,45 @@ gchar *task_recur_phrase(const Task *t, gint64 next_ts);
 gchar *task_recur_describe(const Task *t, gint64 now_ts);
 
 /* ---------------------------------------------------------------------------
- * task_recur_pass() — roll every due recurring task forward, once.
+ * task_recur_complete() — complete the iteration `t` is due at, as of
+ * `completed_at` (unix seconds; the moment of the gesture, or the stamp an
+ * outside writer left when the reconcile is catching up on it).
  *
- * Main thread.  Returns how many tasks were changed, and fires
- * task_app_notify_changed() plus a status message when that is nonzero (a
- * roll-forward changes both a due date and possibly a status, so the task
- * pane and every open editor need to see it).  Zero changes are silent —
- * a capped deadline can bring the pass round with nothing to do, and it
- * has nothing to say then.
+ * One write, task_db_task_recur_complete: the completion logged (for the
+ * due moment `t` carries, 0 when it has none), completed_at stamped, the
+ * status set to In Progress, and the due date moved to
+ * task_recur_next_after(t, now) — or left where it is when the calendar
+ * cannot advance.  `t` is the row as the caller loaded it and is not
+ * modified; read it again for the result.
  *
- * It also ARMS THE NEXT DEADLINE, which is why every caller wants this
- * one function: the earliest fire time is a by-product of the walk it
- * already does, so "roll everything due forward" and "come back when the
- * next one is" are one answer computed once.  A database with nothing
- * recurring leaves no timer armed at all.
- *
- * Two callers: recur_run, the scheduler's tick, and the scratchpad test
- * harness — which is also why the pure helpers above (advance, seed,
- * lead_seconds, period_seconds) are declared here rather than left static.
- * They have no in-tree caller outside recur.c and are NOT dead: the
- * harness links against build/recur.o and drives them directly, the same
- * arrangement CLAUDE.md describes for the older test_bt.c.  Deleting one
- * because "nothing calls it" breaks the tests, not the app.
+ * Returns TRUE when written; FALSE (logged) when the write failed, or when
+ * `t` does not recur — completing an iteration of a task that has none is
+ * a caller's mistake, not a status change.
  * ------------------------------------------------------------------------- */
-gint task_recur_pass(TaskApp *app);
+gboolean task_recur_complete(TaskDatabase *db, const Task *t, gint64 completed_at);
 
 /* ---------------------------------------------------------------------------
- * task_recur_init() — register the periodic pass with the shared
- * scheduler (task_worker.h).  Call once at startup, before the first
- * window or thread exists, like the other registrants in main().
+ * task_recur_reconcile() — complete the iteration of every live recurring
+ * task that another writer (Notes striking its line, a script) left at
+ * Done, each as of the completed_at that writer stamped (now, when it
+ * stamped none).
+ *
+ * Main thread.  Returns how many tasks were completed, and fires
+ * task_app_notify_tasks() plus a status message when that is nonzero (a
+ * completion moves a due date and a status, so the task pane and every
+ * open editor need to see it).  Zero is silent: this runs on every full
+ * refresh and has nothing to say most times.
  * ------------------------------------------------------------------------- */
-void task_recur_init(TaskApp *app);
+gint task_recur_reconcile(struct TaskApp *app);
 
 /* ---------------------------------------------------------------------------
- * task_recur_wake_by() — make sure the pass runs no later than `fire_ts`
- * (unix seconds), for a schedule that has just been written.
- *
- * O(1) and side-effect free: it moves the timer, it does not run a pass.
- * That matters on the editor's debounced save, where running one would let
- * a just-typed schedule roll its own task forward under the user's cursor.
- *
- * Only a NEARER deadline does anything — a schedule that slowed down or a
- * recurring task deleted needs no call at all, because the timer simply
- * fires early, finds nothing due and re-arms.  A no-op when `fire_ts` is
- * 0, which is what a task that does not recur passes.
+ * task_recur_init() — register the reconcile: with the shared scheduler
+ * (task_worker.h), so it runs once whenever the database is armed (launch,
+ * and a database switch), and as the FIRST listener of the app's full
+ * refresh, so an outside change is reconciled before any pane reads it.
+ * Call once at startup, before the first window or thread exists, like the
+ * other registrants in start_config.
  * ------------------------------------------------------------------------- */
-void task_recur_wake_by(TaskApp *app, gint64 fire_ts);
+void task_recur_init(struct TaskApp *app);
 
 #endif /* TASK_RECUR_H */
