@@ -141,7 +141,7 @@ Compared with Reminders:
   same for Notes
 - **A 3-Day Forecast view**, subtasks that inherit their parent's tags,
   recurring tasks that roll forward while the app runs, tall rows with
-  notes and attachment counts, and a Compact Controls layout for a narrow
+  tags, subtasks and attachment counts, and a Compact Controls layout for a narrow
   window
 
 Everything in detail — the tag model, the Calendar setup, the reminder

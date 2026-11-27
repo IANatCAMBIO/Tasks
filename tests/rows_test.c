@@ -54,25 +54,6 @@ count_of(const task_row_t *row, task_row_line_kind_t kind)
 }
 
 /*
- * set_notes — replace a task's notes.
- *
- * Inputs:
- *   app   — the context
- *   id    — the task
- *   notes — the new notes
- */
-static void
-set_notes(TaskApp *app, gint64 id, const char *notes)
-{
-    Task *before = task_db_task_get(app->db, id);
-    Task  after  = *before;
-
-    after.notes = (gchar *)notes;
-    task_db_task_update(app->db, before, &after);
-    task_free(before);
-}
-
-/*
  * describe — describe one task through a fresh context.
  *
  * Inputs:
@@ -170,58 +151,6 @@ test_title_line(TaskApp *app, const char *tag)
     check(g_utf8_validate(row->lines[0].text, -1, NULL) &&
           g_utf8_validate(row->title, -1, NULL),
           "title: invalid UTF-8 from the database is made valid");
-    task_row_free(row);
-}
-
-/*
- * test_notes_line — the notes preview's content gate, cap and ellipsis.
- *
- * Inputs:
- *   app  — the context
- *   tag  — the tag to create tasks with
- */
-static void
-test_notes_line(TaskApp *app, const char *tag)
-{
-    gint64                 id = task_db_task_create(app->db, 0, "Notes", tag);
-    task_row_t            *row;
-    const task_row_line_t *line;
-
-    set_notes(app, id, "  \n\xc2\xa0\n");
-    row = describe(app, id);
-    check(line_of(row, task_row_line_notes) == NULL,
-          "notes: blank lines (even a no-break space) earn no preview");
-    task_row_free(row);
-
-    set_notes(app, id, "\n\n   first real line  \nsecond line");
-    row  = describe(app, id);
-    line = line_of(row, task_row_line_notes);
-    check(line != NULL && strcmp(line->text, "first real line\xe2\x80\xa6") == 0,
-          "notes: first non-blank line, trimmed, ellipsis because more follows");
-    check(line != NULL && line->small && line->alpha_pct == TASK_ROW_ALPHA_DETAIL &&
-          !line->strike && !line->bold,
-          "notes: small and dimmed by opacity");
-    task_row_free(row);
-
-    set_notes(app, id, "only line");
-    row  = describe(app, id);
-    line = line_of(row, task_row_line_notes);
-    check(line != NULL && strcmp(line->text, "only line") == 0,
-          "notes: no ellipsis when nothing follows");
-    task_row_free(row);
-
-    /* 119 ASCII bytes then a 2-byte character straddling the 120-byte cap:
-     * the cut must back up to the character boundary. */
-    char longline[200];
-    memset(longline, 'a', 119);
-    strcpy(longline + 119, "\xc3\xa9 tail");
-    set_notes(app, id, longline);
-    row  = describe(app, id);
-    line = line_of(row, task_row_line_notes);
-    check(line != NULL && g_utf8_validate(line->text, -1, NULL),
-          "notes: the cap never splits a character");
-    check(line != NULL && strlen(line->text) == 119 + 3,
-          "notes: the straddling character is dropped, ellipsis added");
     task_row_free(row);
 }
 
@@ -463,7 +392,6 @@ main(void)
     TaskApp *app = fixture_open();
 
     test_title_line(app, "Rows");
-    test_notes_line(app, "Rows");
     test_detail_lines(app, "Rows");
     test_collect(app);
     test_notes_item(app);

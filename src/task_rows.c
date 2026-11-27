@@ -6,9 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The most lines one row can have: title, tags, notes, attachments,
- * the subtask lines and "+N more". */
-#define ROW_MAX_LINES (5 + TASK_ROW_MAX_SUBTASKS)
+/* The most lines one row can have: title, tags, attachments, the
+ * subtask lines and "+N more". */
+#define ROW_MAX_LINES (4 + TASK_ROW_MAX_SUBTASKS)
 
 /* What stands in for an empty title. */
 #define UNTITLED_TASK    "Untitled Task"
@@ -66,27 +66,6 @@ text_valid(const char *text)
 }
 
 /*
- * line_is_blank — whether [start, end) holds nothing but whitespace.
- * Unicode-aware on purpose: a stray U+00A0 pasted into a note is just as
- * invisible as a space and must not earn a preview line either.
- *
- * Inputs:
- *   start — first byte of the line
- *   end   — one past its last byte
- *
- * Output:
- *   TRUE when the line has no visible content.
- */
-static gboolean
-line_is_blank(const gchar *start, const gchar *end)
-{
-    for (const gchar *p = start; p < end; p = g_utf8_next_char(p)) {
-        if (!g_unichar_isspace(g_utf8_get_char(p))) return FALSE;
-    }
-    return TRUE;
-}
-
-/*
  * line_add — append one line to a row being built.  The row's line array
  * has room for ROW_MAX_LINES, which is every line a row can have.
  *
@@ -113,78 +92,6 @@ line_add(task_row_t *row, task_row_line_kind_t kind, char *prefix, char *text,
     line->small     = kind != task_row_line_title;
     line->alpha_pct = alpha_pct;
     return line;
-}
-
-/*
- * notes_preview — the notes line of a row: the first line of the notes that
- * actually HAS content, capped at TASK_ROW_NOTES_BYTES, trimmed, with an
- * ellipsis when there is more.
- *
- * Testing only for a non-empty note was not enough: a note holding just a
- * space (or starting with a blank line) previewed as an empty line, which
- * reads as nothing at all while still making that one row a line taller
- * than its neighbours.
- *
- * Inputs:
- *   notes — the task's notes, not NULL
- *
- * Output:
- *   new string (free it), or NULL when there is nothing to preview.
- */
-static char *
-notes_preview(const gchar *notes)
-{
-    const gchar *nline = notes;     /* candidate line, start ...          */
-    const gchar *nend  = nline;     /* ... and one past its last byte     */
-
-    while (*nline != '\0') {
-        const gchar *eol = strchr(nline, '\n');
-        nend = eol != NULL ? eol : nline + strlen(nline);
-        if (!line_is_blank(nline, nend)) break;
-        if (eol == NULL) {          /* every line was blank               */
-            nline = nend;
-            break;
-        }
-        nline = eol + 1;
-    }
-    if (nline >= nend) return NULL;
-
-    gsize len   = (gsize)(nend - nline);
-    gsize shown = MIN(len, (gsize)TASK_ROW_NOTES_BYTES);
-
-    /* The cap is a BYTE cap, so walk it back to a character boundary: a
-     * multi-byte character straddling the cut would leave a partial
-     * sequence.  g_utf8_find_prev_char from the cut gives the last
-     * character that STARTS before it; keep it only when it also ends at
-     * or before the cut. */
-    if (shown < len) {
-        const gchar *cut  = nline + shown;
-        const gchar *prev = g_utf8_find_prev_char(nline, cut);
-        if (prev == NULL) {
-            shown = 0;              /* no boundary found: drop it all     */
-        } else if (g_utf8_next_char(prev) > cut) {
-            shown = (gsize)(prev - nline);   /* the cut character goes    */
-        }
-    }
-
-    /* Trim both ends: leading indentation reads as a stray gap in a
-     * one-line preview, trailing space would sit before the ellipsis.
-     * g_strstrip works in place, so `preview` stays the pointer to free. */
-    gchar *preview = g_strndup(nline, shown);
-    g_strstrip(preview);
-
-    /* Nothing survived the cap: emit no line at all rather than an empty
-     * one, which is the bug the content gate above exists to prevent. */
-    char *out = NULL;
-    if (*preview != '\0') {
-        char *valid = text_valid(preview);
-        /* An ellipsis when there is more of THIS line, or any line after. */
-        out = text_printf("%s%s", valid,
-                          shown < len || *nend != '\0' ? "\xe2\x80\xa6" : "");
-        free(valid);
-    }
-    g_free(preview);
-    return out;
 }
 
 /*
@@ -249,12 +156,6 @@ lines_build(task_row_t *row, const Task *t, const GPtrArray *tags,
         line_add(row, task_row_line_tags, text_printf("%s", ""),
                  text_valid(joined->str), TASK_ROW_ALPHA_TAGS)->italic = true;
         g_string_free(joined, TRUE);
-    }
-
-    char *preview = notes_preview(t->notes);
-    if (preview != NULL) {
-        line_add(row, task_row_line_notes, text_printf("%s", ""), preview,
-                 TASK_ROW_ALPHA_DETAIL);
     }
 
     if (att_count > 0) {

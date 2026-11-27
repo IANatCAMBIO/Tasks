@@ -2,8 +2,8 @@
  * task_rows — what a task row SAYS, as a toolkit-neutral description.
  *
  * A "task row" in this app is not a line of text.  It is a tall cell
- * carrying the title, a glyph stack, the task's tags, a notes preview,
- * an attachment count and up to four subtasks.  Both panes that show tasks
+ * carrying the title, a glyph stack, the task's tags, an attachment count
+ * and up to four subtasks.  Both panes that show tasks
  * — the task list and the Kanban cards — show exactly this content.
  *
  * This module decides the CONTENT and the EMPHASIS of each line (which
@@ -12,10 +12,8 @@
  * into an attributed string for both panes; neither pane formats row text
  * itself, which is what keeps the list and the board from drifting apart.
  *
- * The traps recorded here and nowhere else: the UTF-8 boundary the
- * 120-byte notes preview must land on, the validation every database
- * string needs before it reaches a text system, and the blank-line gate
- * that keeps a one-space note from silently making a row taller.
+ * The trap recorded here and nowhere else: the validation every database
+ * string needs before it reaches a text system.
  *
  * PERFORMANCE.  The expensive lookups — attachment counts, subtasks, every
  * task's tags — are gathered ONCE per refresh into a TaskRowCtx and shared by
@@ -40,7 +38,6 @@
 typedef enum {
     task_row_line_title = 0,        /* glyph stack + title; always first  */
     task_row_line_tags,             /* the task's tags, labelled          */
-    task_row_line_notes,            /* first non-blank notes line, capped */
     task_row_line_attachments,      /* "📎 N attachments"                 */
     task_row_line_subtask,          /* "☐ title" / "☑ title", at most 4   */
     task_row_line_more              /* "… +N more subtasks"               */
@@ -76,15 +73,11 @@ typedef struct {
 
 /* Between two tags' labels on the tags line. */
 #define TASK_ROW_TAG_SEPARATOR "   "
-#define TASK_ROW_ALPHA_DETAIL     65    /* notes, attachments, "+N more"  */
+#define TASK_ROW_ALPHA_DETAIL     65    /* attachments, "+N more"         */
 #define TASK_ROW_ALPHA_SUB_DONE   55    /* a completed subtask's title    */
 
 /* At most this many subtask lines; the rest become one "+N more" line. */
 #define TASK_ROW_MAX_SUBTASKS 4
-
-/* The notes preview is cut at this many BYTES, backed up to a character
- * boundary. */
-#define TASK_ROW_NOTES_BYTES 120
 
 /*
  * task_row_t — one task as a pane shows it.  The columns sort on the raw
